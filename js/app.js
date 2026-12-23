@@ -23,8 +23,11 @@ import {
 } from "./storage.js";
 import { escapeHtml, formatDisplayDate, renderInvoiceInto } from "./invoice-render.js";
 import {
+  buildWhatsappText,
+  copyTextToClipboard,
   downloadBlob,
   executeShareDecision,
+  generateInvoiceImage,
   generateInvoicePdf,
   generateInvoicePng,
   MM_TO_PX,
@@ -116,9 +119,25 @@ const el = {
   btnStickyPreview: document.getElementById("btn-sticky-preview"),
   btnExportPdfSticky: document.getElementById("btn-export-pdf-sticky"),
   btnExportPdfInline: document.getElementById("btn-export-pdf-inline"),
+  btnQuickPdfShare: document.getElementById("btn-quick-pdf-share"),
   btnExportPng: document.getElementById("btn-export-png"),
-  btnDownloadPdf: document.getElementById("btn-download-pdf"),
   btnPrintInvoice: document.getElementById("btn-print-invoice"),
+
+  exportModal: document.getElementById("export-modal"),
+  exportSheetMeta: document.getElementById("export-sheet-meta"),
+  exportEmptyWarning: document.getElementById("export-empty-warning"),
+  exportViewOptions: document.getElementById("export-view-options"),
+  exportViewLoading: document.getElementById("export-view-loading"),
+  exportLoadingText: document.getElementById("export-loading-text"),
+  exportViewReady: document.getElementById("export-view-ready"),
+  exportReadyFileName: document.getElementById("export-ready-file-name"),
+  btnCloseExportModal: document.getElementById("btn-close-export-modal"),
+  btnExportReadyShare: document.getElementById("btn-export-ready-share"),
+  btnExportReadyDownload: document.getElementById("btn-export-ready-download"),
+  btnExportReadyBack: document.getElementById("btn-export-ready-back"),
+  exportSizePills: Array.from(document.querySelectorAll("[data-export-size]")),
+  exportActionButtons: Array.from(document.querySelectorAll("[data-export-action]")),
+  lastUsedBadges: Array.from(document.querySelectorAll("[data-last-badge]")),
 
   historySearch: document.getElementById("input-history-search"),
   historyList: document.getElementById("history-list"),
@@ -165,6 +184,16 @@ function showToast(message, type = "info", duration = 3600) {
     toast.style.transition = "opacity 0.25s ease";
     setTimeout(() => toast.remove(), 260);
   }, duration);
+}
+
+function haptic(ms = 12) {
+  try {
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      navigator.vibrate(ms);
+    }
+  } catch {
+    // Ignore on unsupported devices
+  }
 }
 
 function setBusy(isBusy, message = "جارٍ تجهيز الفاتورة...") {
@@ -278,6 +307,12 @@ function syncHeaderAndOptions() {
 
   el.themeButtons.forEach((btn) => {
     btn.classList.toggle("is-active", btn.dataset.theme === state.settings.paperTheme);
+  });
+  el.exportSizePills.forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.exportSize === state.settings.paperSize);
+  });
+  el.lastUsedBadges.forEach((badge) => {
+    badge.hidden = badge.dataset.lastBadge !== state.settings.lastExportFormat;
   });
   el.btnQuickSplitEgp.classList.toggle("is-active", state.settings.splitEgp);
 
@@ -673,10 +708,57 @@ function deleteHistoryEntry(id) {
 }
 
 // ---------------------------------------------------------------------------
-// Export / Share / Print Flows
+// Export / Share / Print Flows (Unified High-UX Bottom Sheet)
 // ---------------------------------------------------------------------------
+function setExportSheetView(mode, message = "") {
+  el.exportViewOptions.hidden = mode !== "options";
+  el.exportViewLoading.hidden = mode !== "loading";
+  el.exportViewReady.hidden = mode !== "ready";
+  if (mode === "loading" && message) {
+    el.exportLoadingText.textContent = message;
+  }
+}
+
+function updateExportSheetMeta() {
+  const totals = calculateInvoiceTotals(
+    state.draft.items,
+    state.draft.discount,
+    state.settings.showDiscount
+  );
+  const customer = String(state.draft.customerName || "").trim() || "عميل نقدي";
+  el.exportSheetMeta.textContent = `#${state.draft.invoiceNumber || "1"} • ${customer} • ${formatEgp(totals.grandTotalPiastres)} ج.م`;
+  el.exportEmptyWarning.hidden = state.draft.items.some(
+    (it) => String(it.name || "").trim() !== "" || String(it.unitPrice || "").trim() !== ""
+  );
+  syncHeaderAndOptions();
+}
+
+function openExportSheet() {
+  haptic(10);
+  updateExportSheetMeta();
+  setExportSheetView("options");
+  el.exportModal.hidden = false;
+}
+
+function closeExportSheet() {
+  el.exportModal.hidden = true;
+}
+
+function rememberExportFormat(fmt) {
+  state.settings.lastExportFormat = fmt;
+  persistSettings();
+  el.lastUsedBadges.forEach((badge) => {
+    badge.hidden = badge.dataset.lastBadge !== fmt;
+  });
+}
+
 function openShareRecoveryModal(payload) {
   state.pendingSharePayload = payload;
+  if (!el.exportModal.hidden) {
+    el.exportReadyFileName.textContent = payload.file.name;
+    setExportSheetView("ready");
+    return;
+  }
   el.shareModalFileName.textContent = payload.file.name;
   el.shareModal.hidden = false;
 }
@@ -685,96 +767,145 @@ function closeShareRecoveryModal() {
   el.shareModal.hidden = true;
 }
 
-async function handleExportPdfShare() {
+async function runExportAction(action) {
+  haptic(12);
+  const inSheet = !el.exportModal.hidden;
+
+  const showProgress = (msg) => {
+    if (inSheet) setExportSheetView("loading", msg);
+    else setBusy(true, msg);
+  };
+  const hideProgress = () => {
+    if (inSheet) setExportSheetView("options");
+    else setBusy(false);
+  };
+
+  if (action === "print") {
+    closeExportSheet();
+    handlePrintInvoice();
+    return;
+  }
+
+  if (action === "copy-text") {
+    rememberExportFormat("text");
+    saveCurrentToHistory({ silent: true });
+    try {
+      const text = buildWhatsappText(state.draft, state.settings);
+      await copyTextToClipboard(text);
+      closeExportSheet();
+      showToast("تم نسخ ملخص الفاتورة — جاهز للّصق في واتساب.", "success", 3200);
+    } catch {
+      showToast("تعذر النسخ التلقائي على هذا المتصفح.", "error", 3200);
+    }
+    return;
+  }
+
   saveCurrentToHistory({ silent: true });
-  setBusy(true, "جارٍ تجهيز ملف PDF...");
 
-  try {
-    const { file } = await generateInvoicePdf(state.draft, state.settings);
-    const title = `فاتورة ${state.settings.shopName} #${state.draft.invoiceNumber}`;
-    const text = `فاتورة مبيعات من «${state.settings.shopName}» — رقم #${state.draft.invoiceNumber}`;
-
-    setBusy(false);
-
-    const outcome = await executeShareDecision({ file, title, text });
-
-    if (outcome.status === "aborted") {
-      // Silent return — NO error toast, NO unwanted download
-      return;
+  if (action === "download-pdf") {
+    rememberExportFormat("pdf");
+    showProgress("جارٍ تجهيز ملف PDF للتحميل...");
+    try {
+      const { blob, filename } = await generateInvoicePdf(state.draft, state.settings);
+      downloadBlob(blob, filename);
+      hideProgress();
+      closeExportSheet();
+      showToast(`تم تحميل ${filename}`, "success", 2800);
+    } catch (err) {
+      hideProgress();
+      showToast(`تعذر تحميل PDF: ${err?.message || "خطأ غير متوقع"}`, "error", 4500);
     }
+    return;
+  }
 
-    if (outcome.status === "needs_gesture") {
-      // Transient user activation expired during async rasterization — present 1-tap share sheet
-      openShareRecoveryModal(outcome);
-      return;
+  if (action === "download-png") {
+    rememberExportFormat("png");
+    showProgress("جارٍ تجهيز الصورة للتحميل...");
+    try {
+      const { blob, filename } = await generateInvoicePng(state.draft, state.settings);
+      downloadBlob(blob, filename);
+      hideProgress();
+      closeExportSheet();
+      showToast(`تم تحميل ${filename}`, "success", 2800);
+    } catch (err) {
+      hideProgress();
+      showToast(`تعذر تحميل الصورة: ${err?.message || "خطأ غير متوقع"}`, "error", 4500);
     }
+    return;
+  }
 
-    if (outcome.status === "downloaded_fallback") {
-      if (outcome.reason === "insecure_context") {
-        showToast(
-          "تم تحميل ملف PDF. للمشاركة المباشرة على أندرويد افتح التطبيق عبر رابط https:// أو localhost في Chrome.",
-          "info",
-          5200
-        );
-      } else if (outcome.reason === "unsupported") {
-        showToast(
-          "المتصفح الحالي لا يدعم مشاركة الملفات مباشرة — تم تحميل ملف PDF بدلاً من ذلك.",
-          "info",
-          4800
-        );
-      } else {
-        showToast("تعذرت المشاركة المباشرة — تم تحميل ملف PDF.", "info", 4200);
+  if (action === "share-pdf" || action === "share-png" || action === "share-jpeg") {
+    const isPdf = action === "share-pdf";
+    const imgFmt = action === "share-jpeg" ? "jpeg" : "png";
+    rememberExportFormat(isPdf ? "pdf" : imgFmt);
+    showProgress(
+      isPdf
+        ? "جارٍ تجهيز ملف PDF..."
+        : imgFmt === "jpeg"
+          ? "جارٍ تجهيز صورة JPG خفيفة..."
+          : "جارٍ تجهيز صورة PNG عالية الدقة..."
+    );
+
+    try {
+      const result = isPdf
+        ? await generateInvoicePdf(state.draft, state.settings)
+        : await generateInvoiceImage(state.draft, state.settings, imgFmt);
+
+      const title = `فاتورة ${state.settings.shopName} #${state.draft.invoiceNumber}`;
+      const text = `فاتورة مبيعات من «${state.settings.shopName}» — رقم #${state.draft.invoiceNumber}`;
+
+      if (!inSheet) setBusy(false);
+
+      const outcome = await executeShareDecision({ file: result.file, title, text });
+
+      if (outcome.status === "aborted") {
+        if (inSheet) setExportSheetView("options");
+        return;
       }
-      return;
-    }
 
-    if (outcome.status === "shared") {
-      showToast("تمت مشاركة الفاتورة بنجاح.", "success", 2400);
+      if (outcome.status === "needs_gesture") {
+        openShareRecoveryModal(outcome);
+        return;
+      }
+
+      if (inSheet) closeExportSheet();
+
+      if (outcome.status === "downloaded_fallback") {
+        if (outcome.reason === "insecure_context") {
+          showToast(
+            "تم تحميل الملف. للمشاركة المباشرة على أندرويد افتح التطبيق عبر رابط https:// في Chrome.",
+            "info",
+            5200
+          );
+        } else if (outcome.reason === "unsupported") {
+          showToast(
+            `المتصفح الحالي لا يدعم مشاركة الملفات مباشرة — تم تحميل ${result.filename} بدلاً من ذلك.`,
+            "info",
+            4500
+          );
+        } else {
+          showToast(`تعذرت المشاركة المباشرة — تم تحميل ${result.filename}`, "info", 4200);
+        }
+        return;
+      }
+
+      if (outcome.status === "shared") {
+        showToast("تمت مشاركة الفاتورة بنجاح.", "success", 2400);
+      }
+    } catch (err) {
+      hideProgress();
+      console.error(err);
+      showToast(`تعذر التصدير: ${err?.message || "خطأ غير متوقع"}`, "error", 4800);
     }
-  } catch (err) {
-    setBusy(false);
-    console.error(err);
-    showToast(`تعذر إنشاء ملف PDF: ${err?.message || "خطأ غير متوقع"}`, "error", 4800);
   }
 }
 
-async function handleDownloadPdfOnly() {
-  saveCurrentToHistory({ silent: true });
-  setBusy(true, "جارٍ تجهيز ملف PDF...");
-  try {
-    const { blob, filename } = await generateInvoicePdf(state.draft, state.settings);
-    downloadBlob(blob, filename);
-    setBusy(false);
-    showToast(`تم تحميل ${filename}`, "success", 2800);
-  } catch (err) {
-    setBusy(false);
-    console.error(err);
-    showToast(`تعذر تحميل PDF: ${err?.message || "خطأ غير متوقع"}`, "error", 4500);
-  }
+async function handleExportPdfShare() {
+  return runExportAction("share-pdf");
 }
 
 async function handleExportPng() {
-  saveCurrentToHistory({ silent: true });
-  setBusy(true, "جارٍ تجهيز صورة الفاتورة...");
-  try {
-    const { file } = await generateInvoicePng(state.draft, state.settings);
-    const title = `صورة فاتورة ${state.settings.shopName} #${state.draft.invoiceNumber}`;
-    setBusy(false);
-
-    const outcome = await executeShareDecision({ file, title, text: title });
-    if (outcome.status === "aborted") return;
-    if (outcome.status === "needs_gesture") {
-      openShareRecoveryModal(outcome);
-      return;
-    }
-    if (outcome.status === "downloaded_fallback") {
-      showToast(`تم حفظ الصورة ${file.name}`, "success", 3200);
-    }
-  } catch (err) {
-    setBusy(false);
-    console.error(err);
-    showToast(`تعذر تصدير الصورة: ${err?.message || "خطأ غير متوقع"}`, "error", 4500);
-  }
+  return runExportAction("share-png");
 }
 
 function handlePrintInvoice() {
@@ -841,11 +972,19 @@ function bindEvents() {
     el.settingCustomSizeFields.hidden = el.settingPaperSize.value !== "custom";
   });
 
-  // Close modals when tapping backdrop
-  [el.settingsModal, el.shareModal, el.confirmModal].forEach((backdrop) => {
+  // Close modals when tapping backdrop or pressing Escape
+  [el.settingsModal, el.shareModal, el.confirmModal, el.exportModal].forEach((backdrop) => {
     backdrop.addEventListener("click", (e) => {
       if (e.target === backdrop) backdrop.hidden = true;
     });
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      [el.settingsModal, el.shareModal, el.confirmModal, el.exportModal].forEach((m) => {
+        if (!m.hidden) m.hidden = true;
+      });
+    }
   });
 
   // Confirm modal
@@ -916,6 +1055,7 @@ function bindEvents() {
   });
 
   el.btnAddItem.addEventListener("click", () => {
+    haptic(10);
     const newItem = createEmptyItem();
     state.draft.items.push(newItem);
     renderItemsList();
@@ -925,6 +1065,37 @@ function bindEvents() {
 
     const newCard = el.itemsList.querySelector(`[data-item-id="${newItem.id}"] input[data-field="name"]`);
     if (newCard) newCard.focus();
+  });
+
+  // Auto-select default quantity "1" on focus so cashiers replace it in one tap
+  el.itemsList.addEventListener("focusin", (e) => {
+    const input = e.target.closest("input[data-field='quantity']");
+    if (input && input.value.trim() === "1") {
+      setTimeout(() => input.select(), 0);
+    }
+  });
+
+  // Fast keyboard Enter navigation: name -> price -> qty -> add next row
+  el.itemsList.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const input = e.target.closest("input[data-field]");
+    if (!input) return;
+    const card = input.closest(".item-card");
+    if (!card) return;
+    e.preventDefault();
+    const field = input.dataset.field;
+    if (field === "name") {
+      card.querySelector("input[data-field='unitPrice']")?.focus();
+    } else if (field === "unitPrice") {
+      card.querySelector("input[data-field='quantity']")?.focus();
+    } else if (field === "quantity") {
+      const nextCard = card.nextElementSibling;
+      if (nextCard) {
+        nextCard.querySelector("input[data-field='name']")?.focus();
+      } else {
+        el.btnAddItem.click();
+      }
+    }
   });
 
   // Display options toggles
@@ -998,21 +1169,36 @@ function bindEvents() {
     else if (action === "delete") deleteHistoryEntry(id);
   });
 
-  // Sticky bar buttons
+  // Sticky bar & Preview buttons -> open unified Export / Share Sheet
   el.btnStickyPreview.addEventListener("click", () => {
     setActiveTab(state.activeTab === "preview" ? "form" : "preview");
   });
-  el.btnExportPdfSticky.addEventListener("click", handleExportPdfShare);
-  el.btnExportPdfInline.addEventListener("click", handleExportPdfShare);
-  el.btnDownloadPdf.addEventListener("click", handleDownloadPdfOnly);
+  el.btnExportPdfSticky.addEventListener("click", openExportSheet);
+  el.btnExportPdfInline.addEventListener("click", openExportSheet);
+  el.btnQuickPdfShare.addEventListener("click", handleExportPdfShare);
   el.btnExportPng.addEventListener("click", handleExportPng);
   el.btnPrintInvoice.addEventListener("click", handlePrintInvoice);
 
-  // Fresh-gesture recovery modal buttons
-  el.btnShareNow.addEventListener("click", async () => {
+  // Unified Export Sheet wiring
+  el.btnCloseExportModal.addEventListener("click", closeExportSheet);
+  el.exportSizePills.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      haptic(8);
+      state.settings.paperSize = btn.dataset.exportSize;
+      persistSettings();
+      syncHeaderAndOptions();
+      renderPreviewSheet();
+    });
+  });
+  el.exportActionButtons.forEach((btn) => {
+    btn.addEventListener("click", () => runExportAction(btn.dataset.exportAction));
+  });
+
+  const handleFreshGestureShare = async () => {
     const payload = state.pendingSharePayload;
     if (!payload?.file) {
       closeShareRecoveryModal();
+      setExportSheetView("options");
       return;
     }
     try {
@@ -1023,6 +1209,7 @@ function bindEvents() {
         text: payload.text,
       });
       closeShareRecoveryModal();
+      closeExportSheet();
       state.pendingSharePayload = null;
       showToast("تمت مشاركة الفاتورة بنجاح.", "success", 2400);
     } catch (err) {
@@ -1030,9 +1217,23 @@ function bindEvents() {
         // Silent cancel
         return;
       }
-      showToast("تعذرت المشاركة المباشرة — يمكنك الضغط على «تحميل PDF».", "error", 3800);
+      showToast("تعذرت المشاركة المباشرة — يمكنك الضغط على «حفظ على الجهاز».", "error", 3800);
     }
+  };
+
+  el.btnExportReadyShare.addEventListener("click", handleFreshGestureShare);
+  el.btnExportReadyDownload.addEventListener("click", () => {
+    const payload = state.pendingSharePayload;
+    if (payload?.file) {
+      downloadBlob(payload.file, payload.file.name);
+      showToast(`تم تحميل ${payload.file.name}`, "success", 2800);
+    }
+    closeExportSheet();
   });
+  el.btnExportReadyBack.addEventListener("click", () => setExportSheetView("options"));
+
+  // Fresh-gesture recovery modal buttons (when triggered from direct quick buttons)
+  el.btnShareNow.addEventListener("click", handleFreshGestureShare);
 
   el.btnShareFallbackDownload.addEventListener("click", () => {
     const payload = state.pendingSharePayload;

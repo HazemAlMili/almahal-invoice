@@ -21,7 +21,7 @@ import {
   saveHistory,
   saveSettings,
 } from "../js/storage.js";
-import { computePageSlices, executeShareDecision } from "../js/pdf-export.js";
+import { buildWhatsappText, computePageSlices, executeShareDecision } from "../js/pdf-export.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -232,4 +232,31 @@ const dummyFile = new File(["%PDF-1.4"], "AlMahal-Invoice-1-2026-12-23.pdf", { t
 }
 
 console.log("PASS: Web Share API Level 2 handling (shared, AbortError, NotAllowedError, fallback)");
+
+// ---------------------------------------------------------------------------
+// 7. WhatsApp Text Summary formatting
+// ---------------------------------------------------------------------------
+const waText = buildWhatsappText(
+  {
+    invoiceNumber: "7",
+    date: "2026-12-23",
+    customerName: "أ. سارة",
+    items: [{ id: "a", name: "بن تركي", unitPrice: "200", quantity: "0.5" }],
+    discount: "10",
+    notes: "تحميص وسط",
+  },
+  {
+    shopName: "المحل",
+    invoiceTitle: "فاتورة مبيعات",
+    showDiscount: true,
+    showTafqeet: true,
+    showNotes: true,
+  }
+);
+assert.ok(waText.includes("المحل — فاتورة مبيعات"));
+assert.ok(waText.includes("بن تركي"));
+assert.ok(waText.includes("100.00 ج.م"));
+assert.ok(waText.includes("90.00 ج.م"));
+assert.ok(waText.includes("تحميص وسط"));
+console.log("PASS: WhatsApp text summary formatting");
 console.log("\nALL TESTS PASSED.");

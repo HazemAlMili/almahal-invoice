@@ -1,6 +1,7 @@
 // High-DPI Arabic PDF/PNG export (rasterized RTL DOM -> jsPDF) + Web Share API Level 2 flow
-import { buildInvoiceSheetHtml } from "./invoice-render.js";
+import { buildInvoiceSheetHtml, formatDisplayDate } from "./invoice-render.js";
 import { buildInvoiceFilename, getResolvedPaperDimensions } from "./storage.js";
+import { calculateInvoiceTotals, formatEgp, formatQuantityDisplay, tafqeetEgp } from "./arithmetic.js";
 
 const MM_TO_PX = 96 / 25.4;
 
@@ -284,23 +285,105 @@ export async function generateInvoicePdf(draft, settings) {
 }
 
 /**
- * Generates a high-DPI PNG image Blob/File for instant WhatsApp viewing.
+ * Generates a high-DPI PNG or lightweight JPG image Blob/File for WhatsApp & gallery saving.
  */
-export async function generateInvoicePng(draft, settings) {
+export async function generateInvoiceImage(draft, settings, format = "png") {
+  const isJpeg = format === "jpeg" || format === "jpg";
+  const mime = isJpeg ? "image/jpeg" : "image/png";
+  const ext = isJpeg ? "jpg" : "png";
+  const quality = isJpeg ? 0.88 : undefined;
+
   const { canvas, dims } = await captureInvoiceCanvas(draft, settings);
-  const filename = buildInvoiceFilename(draft.invoiceNumber, draft.date, "png");
+  const filename = buildInvoiceFilename(draft.invoiceNumber, draft.date, ext);
   const blob = await new Promise((resolve, reject) => {
-    canvas.toBlob((b) => {
-      if (b) resolve(b);
-      else reject(new Error("تعذر تحويل الفاتورة إلى صورة PNG."));
-    }, "image/png");
+    canvas.toBlob(
+      (b) => {
+        if (b) resolve(b);
+        else reject(new Error("تعذر تحويل الفاتورة إلى صورة."));
+      },
+      mime,
+      quality
+    );
   });
   return {
     blob,
-    file: new File([blob], filename, { type: "image/png" }),
+    file: new File([blob], filename, { type: mime }),
     filename,
     dims,
+    format: ext,
   };
+}
+
+export async function generateInvoicePng(draft, settings) {
+  return generateInvoiceImage(draft, settings, "png");
+}
+
+/**
+ * Formats a clean Arabic WhatsApp-ready text summary of the invoice.
+ */
+export function buildWhatsappText(draft, settings) {
+  const items = Array.isArray(draft.items) ? draft.items : [];
+  const totals = calculateInvoiceTotals(items, draft.discount, settings.showDiscount);
+  const customer = String(draft.customerName || "").trim() || "عميل نقدي";
+  const lines = [
+    `*${settings.shopName} — ${settings.invoiceTitle}*`,
+    `رقم الفاتورة: #${draft.invoiceNumber || "1"}`,
+    `التاريخ: ${formatDisplayDate(draft.date)}`,
+    `العميل: ${customer}`,
+    `──────────`,
+  ];
+
+  let added = 0;
+  items.forEach((item, idx) => {
+    const name = String(item.name || "").trim();
+    const price = String(item.unitPrice || "").trim();
+    if (!name && !price) return;
+    added++;
+    const qty = formatQuantityDisplay(item.quantity) || "1";
+    const lineTotal = formatEgp(totals.lineTotalsPiastres[idx] ?? 0);
+    lines.push(`${added}) ${name || "صنف"} — ${qty} × ${price || "0"} = *${lineTotal} ج.م*`);
+  });
+
+  if (added === 0) {
+    lines.push("لا توجد أصناف مسجلة.");
+  }
+
+  lines.push(`──────────`);
+  if (settings.showDiscount && totals.discountPiastres > 0) {
+    lines.push(`المجموع الفرعي: ${formatEgp(totals.subtotalPiastres)} ج.م`);
+    lines.push(`الخصم: −${formatEgp(totals.discountPiastres)} ج.م`);
+  }
+  lines.push(`*الإجمالي النهائي: ${formatEgp(totals.grandTotalPiastres)} ج.م*`);
+  if (settings.showTafqeet) {
+    lines.push(tafqeetEgp(totals.grandTotalPiastres));
+  }
+  if (settings.showNotes && String(draft.notes || "").trim()) {
+    lines.push(`ملاحظات: ${draft.notes.trim()}`);
+  }
+  lines.push(`شكراً لتعاملكم مع «${settings.shopName}» ☕`);
+  return lines.join("\n");
+}
+
+export async function copyTextToClipboard(text) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function" && globalThis.isSecureContext) {
+    await navigator.clipboard.writeText(text);
+    return true;
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  if (!ok) throw new Error("Clipboard copy unavailable");
+  return true;
 }
 
 /**

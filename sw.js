@@ -1,5 +1,5 @@
 // Lightweight offline-first Service Worker for Al-Mahal Invoice PWA
-const CACHE_NAME = "almahal-invoice-v2";
+const CACHE_NAME = "almahal-invoice-v3";
 const APP_ASSETS = [
   "./",
   "./index.html",

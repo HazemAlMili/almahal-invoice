@@ -27,6 +27,7 @@ export const DEFAULT_SETTINGS = {
   showSignature: false,
   showTafqeet: true,
   nextInvoiceNumber: 1,
+  lastExportFormat: "pdf", // "pdf" | "png" | "jpeg" | "text"
 };
 
 export function getTodayLocalIso() {
@@ -109,6 +110,7 @@ export function normalizeSettings(input) {
   const src = input && typeof input === "object" ? input : {};
   const validPaperSizes = new Set(["A4", "A5", "80mm", "custom"]);
   const validThemes = new Set(["ivory", "linen", "classic"]);
+  const validExportFormats = new Set(["pdf", "png", "jpeg", "text"]);
   const nextNum = Math.max(1, Math.floor(Number(src.nextInvoiceNumber) || 1));
 
   return {
@@ -132,6 +134,9 @@ export function normalizeSettings(input) {
     showTafqeet:
       src.showTafqeet !== undefined ? Boolean(src.showTafqeet) : DEFAULT_SETTINGS.showTafqeet,
     nextInvoiceNumber: nextNum,
+    lastExportFormat: validExportFormats.has(src.lastExportFormat)
+      ? src.lastExportFormat
+      : DEFAULT_SETTINGS.lastExportFormat,
   };
 }
 
