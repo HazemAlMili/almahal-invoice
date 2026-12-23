@@ -437,7 +437,10 @@ export async function executeShareDecision({
   }
 
   try {
-    await nav.share({ files: [file], title, text });
+    const shareData = { files: [file] };
+    if (title) shareData.title = title;
+    if (text) shareData.text = text;
+    await nav.share(shareData);
     return { status: "shared" };
   } catch (err) {
     const errName = err?.name || "";

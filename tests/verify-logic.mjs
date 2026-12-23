@@ -231,6 +231,24 @@ const dummyFile = new File(["%PDF-1.4"], "AlMahal-Invoice-1-2026-12-23.pdf", { t
   assert.equal(downloadedName, dummyFile.name);
 }
 
+// 6e. Sharing without title/text sends strictly { files: [file] } (no WhatsApp caption)
+{
+  let capturedPayload = null;
+  const r = await executeShareDecision({
+    file: dummyFile,
+    nav: {
+      canShare: () => true,
+      share: async (data) => { capturedPayload = data; },
+    },
+    isSecureContext: true,
+    downloadFn: () => {},
+  });
+  assert.equal(r.status, "shared");
+  assert.deepEqual(Object.keys(capturedPayload), ["files"]);
+  assert.equal(capturedPayload.text, undefined);
+  assert.equal(capturedPayload.title, undefined);
+}
+
 console.log("PASS: Web Share API Level 2 handling (shared, AbortError, NotAllowedError, fallback)");
 
 // ---------------------------------------------------------------------------

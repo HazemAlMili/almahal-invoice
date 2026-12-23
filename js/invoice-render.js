@@ -251,7 +251,6 @@ export function buildInvoiceSheetHtml(draft, settings) {
             <span class="inv-logo-fallback" style="display:none;">${ALMAHAL_LOGO_SVG_FALLBACK}</span>
           </div>
           <div class="inv-shop-meta">
-            <div class="inv-shop-name">${escapeHtml(settings.shopName)}</div>
             <div class="inv-invoice-title">${escapeHtml(settings.invoiceTitle)}</div>
           </div>
         </div>

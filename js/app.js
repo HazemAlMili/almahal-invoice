@@ -295,7 +295,7 @@ function setActiveTab(tab) {
 }
 
 function syncHeaderAndOptions() {
-  el.topbarShopName.textContent = state.settings.shopName;
+  if (el.topbarShopName) el.topbarShopName.textContent = state.settings.shopName;
   el.toggleSplitEgp.checked = state.settings.splitEgp;
   el.toggleSerial.checked = state.settings.showSerial;
   el.toggleDiscount.checked = state.settings.showDiscount;
@@ -691,8 +691,11 @@ async function runExportAction(action) {
       ? await generateInvoicePdf(state.draft, state.settings)
       : await generateInvoiceImage(state.draft, state.settings, "png");
 
-    const title = `فاتورة ${state.settings.shopName} #${state.draft.invoiceNumber}`;
-    const outcome = await executeShareDecision({ file: result.file, title, text: title });
+    // Share strictly as a file without caption/text for images so WhatsApp leaves caption empty
+    const shareOpts = isPdf
+      ? { file: result.file, title: `فاتورة ${state.settings.shopName} #${state.draft.invoiceNumber}` }
+      : { file: result.file };
+    const outcome = await executeShareDecision(shareOpts);
 
     if (outcome.status === "aborted") {
       setExportSheetView("options");
@@ -967,7 +970,10 @@ function bindEvents() {
     const payload = state.pendingSharePayload;
     if (!payload?.file) return closeExportSheet();
     try {
-      await navigator.share({ files: [payload.file], title: payload.title, text: payload.text });
+      const shareData = { files: [payload.file] };
+      if (payload.title) shareData.title = payload.title;
+      if (payload.text) shareData.text = payload.text;
+      await navigator.share(shareData);
       closeExportSheet();
       state.pendingSharePayload = null;
       showToast("تمت المشاركة.", "success", 2000);
