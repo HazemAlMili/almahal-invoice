@@ -45,15 +45,15 @@ function renderMoneyCell(piastres, isSplit, extraClass = "") {
 function renderSummaryRow(label, piastres, isSplit, rowClass = "", prefix = "") {
   if (!isSplit) {
     return `<tr class="${rowClass}" data-invoice-summary>
-      <td class="inv-sum-label">${escapeHtml(label)}</td>
       <td class="inv-sum-val inv-num"><span dir="ltr">${prefix ? escapeHtml(prefix) : ""}${escapeHtml(formatEgp(piastres))}</span> <span class="inv-currency-mini">ج.م</span></td>
+      <td class="inv-sum-label">${escapeHtml(label)}</td>
     </tr>`;
   }
   const { pounds, piastres: pStr } = splitEgp(piastres);
   return `<tr class="${rowClass}" data-invoice-summary>
-    <td class="inv-sum-label">${escapeHtml(label)}</td>
     <td class="inv-sum-egp inv-num"><span dir="ltr">${prefix ? escapeHtml(prefix) : ""}${escapeHtml(pounds)}</span></td>
     <td class="inv-sum-piastre inv-num">${escapeHtml(pStr)}</td>
+    <td class="inv-sum-label">${escapeHtml(label)}</td>
   </tr>`;
 }
 
@@ -93,20 +93,21 @@ export function buildInvoiceSheetHtml(draft, settings) {
         ? "inv-theme-classic"
         : "inv-theme-ivory";
 
-  const minHeightStyle = dims.dynamicHeight ? "auto" : `${dims.heightMm}mm`;
+  const minHeightStyle = dims.dynamicHeight ? "auto" : `${Math.round(dims.heightMm * 0.72)}mm`;
   const logoSrc = ALMAHAL_LOGO_DATA_URL || "./assets/almahal-logo.png";
 
   const colCount =
     (settings.showSerial ? 1 : 0) + 3 + (isSplit ? 1 : 0);
 
+  // Reversed classic layout: numbers & totals on the RIGHT, item name (الصنف) on the LEFT
   const theadHtml = isSplit
     ? `<thead>
         <tr>
           ${settings.showSerial ? `<th rowspan="2" class="inv-col-serial">م</th>` : ""}
-          <th rowspan="2" class="inv-col-name">الصنف</th>
-          <th rowspan="2" class="inv-col-price">الفئة</th>
-          <th rowspan="2" class="inv-col-qty">الكمية</th>
           <th colspan="2" class="inv-col-total-group">الإجمالي</th>
+          <th rowspan="2" class="inv-col-qty">الكمية</th>
+          <th rowspan="2" class="inv-col-price">الفئة</th>
+          <th rowspan="2" class="inv-col-name">الصنف</th>
         </tr>
         <tr class="inv-subhead">
           <th class="inv-col-egp">جنيه</th>
@@ -116,10 +117,10 @@ export function buildInvoiceSheetHtml(draft, settings) {
     : `<thead>
         <tr>
           ${settings.showSerial ? `<th class="inv-col-serial">م</th>` : ""}
-          <th class="inv-col-name">الصنف</th>
-          <th class="inv-col-price">الفئة / السعر</th>
-          <th class="inv-col-qty">الكمية</th>
           <th class="inv-col-total">الإجمالي</th>
+          <th class="inv-col-qty">الكمية</th>
+          <th class="inv-col-price">الفئة</th>
+          <th class="inv-col-name">الصنف</th>
         </tr>
       </thead>`;
 
@@ -146,10 +147,10 @@ export function buildInvoiceSheetHtml(draft, settings) {
 
       return `<tr data-invoice-row>
         ${settings.showSerial ? `<td class="inv-col-serial inv-num">${idx + 1}</td>` : ""}
-        <td class="inv-col-name">${nameHtml}</td>
-        <td class="inv-col-price inv-num">${priceHtml}</td>
-        <td class="inv-col-qty inv-num">${qtyStr ? escapeHtml(qtyStr) : "—"}</td>
         ${renderMoneyCell(linePiastres, isSplit)}
+        <td class="inv-col-qty inv-num">${qtyStr ? escapeHtml(qtyStr) : "—"}</td>
+        <td class="inv-col-price inv-num">${priceHtml}</td>
+        <td class="inv-col-name">${nameHtml}</td>
       </tr>`;
     })
     .join("");
@@ -171,22 +172,22 @@ export function buildInvoiceSheetHtml(draft, settings) {
     ? `<table class="inv-summary-table inv-summary-split" data-invoice-summary>
         <thead>
           <tr>
-            <th class="inv-sum-head-label">البيان</th>
             <th class="inv-sum-egp">جنيه</th>
             <th class="inv-sum-piastre">قرش</th>
+            <th class="inv-sum-head-label">البيان</th>
           </tr>
         </thead>
         <tbody>
           ${subtotalRowHtml}
           ${discountRowHtml}
-          ${renderSummaryRow("الإجمالي النهائي", totals.grandTotalPiastres, true, "inv-sum-grand")}
+          ${renderSummaryRow("الإجمالي", totals.grandTotalPiastres, true, "inv-sum-grand")}
         </tbody>
       </table>`
     : `<table class="inv-summary-table" data-invoice-summary>
         <tbody>
           ${subtotalRowHtml}
           ${discountRowHtml}
-          ${renderSummaryRow("الإجمالي النهائي", totals.grandTotalPiastres, false, "inv-sum-grand")}
+          ${renderSummaryRow("الإجمالي", totals.grandTotalPiastres, false, "inv-sum-grand")}
         </tbody>
       </table>`;
 
@@ -292,7 +293,7 @@ export function buildInvoiceSheetHtml(draft, settings) {
 
       <footer class="inv-footer" data-invoice-block>
         <div class="inv-footer-rule"></div>
-        <div class="inv-footer-text">شكراً لتعاملكم مع «${escapeHtml(settings.shopName)}» — تسعدنا خدمتكم دائماً</div>
+        <div class="inv-footer-text">شكراً لتعاملكم مع «${escapeHtml(settings.shopName)}»</div>
       </footer>
     </article>`;
 }

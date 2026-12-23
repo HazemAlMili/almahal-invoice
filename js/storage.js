@@ -14,20 +14,20 @@ export const PAPER_SIZES = {
 };
 
 export const DEFAULT_SETTINGS = {
+  schemaVersion: 2,
   shopName: "المحل",
   invoiceTitle: "فاتورة مبيعات",
-  paperSize: "A4",
-  customWidthMm: 160,
-  customHeightMm: 220,
+  paperSize: "A5",
+  customWidthMm: 148,
+  customHeightMm: 210,
   paperTheme: "ivory", // "ivory" | "linen" | "classic"
   splitEgp: false,
-  showSerial: true,
+  showSerial: false,
   showDiscount: false,
   showNotes: false,
   showSignature: false,
   showTafqeet: true,
   nextInvoiceNumber: 1,
-  lastExportFormat: "pdf", // "pdf" | "png" | "jpeg" | "text"
 };
 
 export function getTodayLocalIso() {
@@ -110,10 +110,11 @@ export function normalizeSettings(input) {
   const src = input && typeof input === "object" ? input : {};
   const validPaperSizes = new Set(["A4", "A5", "80mm", "custom"]);
   const validThemes = new Set(["ivory", "linen", "classic"]);
-  const validExportFormats = new Set(["pdf", "png", "jpeg", "text"]);
   const nextNum = Math.max(1, Math.floor(Number(src.nextInvoiceNumber) || 1));
+  const isV1 = !src.schemaVersion || Number(src.schemaVersion) < 2;
 
   return {
+    schemaVersion: 2,
     shopName:
       typeof src.shopName === "string" && src.shopName.trim()
         ? src.shopName.trim()
@@ -122,21 +123,26 @@ export function normalizeSettings(input) {
       typeof src.invoiceTitle === "string" && src.invoiceTitle.trim()
         ? src.invoiceTitle.trim()
         : DEFAULT_SETTINGS.invoiceTitle,
-    paperSize: validPaperSizes.has(src.paperSize) ? src.paperSize : DEFAULT_SETTINGS.paperSize,
+    paperSize: isV1
+      ? DEFAULT_SETTINGS.paperSize
+      : validPaperSizes.has(src.paperSize)
+        ? src.paperSize
+        : DEFAULT_SETTINGS.paperSize,
     customWidthMm: clampMm(src.customWidthMm, 58, 420, DEFAULT_SETTINGS.customWidthMm),
     customHeightMm: clampMm(src.customHeightMm, 80, 594, DEFAULT_SETTINGS.customHeightMm),
     paperTheme: validThemes.has(src.paperTheme) ? src.paperTheme : DEFAULT_SETTINGS.paperTheme,
     splitEgp: Boolean(src.splitEgp),
-    showSerial: src.showSerial !== undefined ? Boolean(src.showSerial) : DEFAULT_SETTINGS.showSerial,
+    showSerial: isV1
+      ? false
+      : src.showSerial !== undefined
+        ? Boolean(src.showSerial)
+        : DEFAULT_SETTINGS.showSerial,
     showDiscount: Boolean(src.showDiscount),
     showNotes: Boolean(src.showNotes),
     showSignature: Boolean(src.showSignature),
     showTafqeet:
       src.showTafqeet !== undefined ? Boolean(src.showTafqeet) : DEFAULT_SETTINGS.showTafqeet,
     nextInvoiceNumber: nextNum,
-    lastExportFormat: validExportFormats.has(src.lastExportFormat)
-      ? src.lastExportFormat
-      : DEFAULT_SETTINGS.lastExportFormat,
   };
 }
 

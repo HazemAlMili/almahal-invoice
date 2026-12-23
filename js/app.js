@@ -1,11 +1,10 @@
-// Al-Mahal Coffee Shop Invoice App — Main Controller
+// Al-Mahal Coffee Shop Invoice App — Clean Mobile-First Controller
 import { ALMAHAL_LOGO_DATA_URL, ALMAHAL_LOGO_SVG_FALLBACK } from "./logo-data.js";
 import {
   calculateInvoiceTotals,
   calculateLineTotalPiastres,
   formatEgp,
   splitEgp,
-  tafqeetEgp,
 } from "./arithmetic.js";
 import {
   clampMm,
@@ -23,13 +22,10 @@ import {
 } from "./storage.js";
 import { escapeHtml, formatDisplayDate, renderInvoiceInto } from "./invoice-render.js";
 import {
-  buildWhatsappText,
-  copyTextToClipboard,
   downloadBlob,
   executeShareDecision,
   generateInvoiceImage,
   generateInvoicePdf,
-  generateInvoicePng,
   MM_TO_PX,
 } from "./pdf-export.js";
 
@@ -40,9 +36,10 @@ const state = {
   settings: loadSettings(),
   history: loadHistory(),
   draft: null,
-  activeTab: "form", // "form" | "preview" | "history"
-  pendingSharePayload: null, // cached File + metadata for fresh-gesture NotAllowedError recovery
+  activeTab: "form",
+  pendingSharePayload: null,
   pendingConfirmAction: null,
+  deferredInstallPrompt: null,
   draftSaveTimer: null,
   previewRaf: null,
 };
@@ -50,11 +47,12 @@ const state = {
 state.draft = loadDraft(state.settings.nextInvoiceNumber);
 
 // ---------------------------------------------------------------------------
-// DOM References
+// DOM Refs
 // ---------------------------------------------------------------------------
 const el = {
   topbarLogo: document.getElementById("topbar-logo-container"),
   topbarShopName: document.getElementById("topbar-shop-name"),
+  btnInstallApp: document.getElementById("btn-install-app"),
   workspace: document.getElementById("workspace"),
   tabButtons: Array.from(document.querySelectorAll(".tab-btn")),
   historyCountBadge: document.getElementById("history-count-badge"),
@@ -66,10 +64,8 @@ const el = {
   inputInvoiceNumber: document.getElementById("input-invoice-number"),
   inputDate: document.getElementById("input-date"),
   inputCustomerName: document.getElementById("input-customer-name"),
-  draftSaveIndicator: document.getElementById("draft-save-indicator"),
 
   itemsList: document.getElementById("items-list"),
-  itemsCountLabel: document.getElementById("items-count-label"),
   btnAddItem: document.getElementById("btn-add-item"),
 
   extrasCard: document.getElementById("extras-card"),
@@ -84,10 +80,6 @@ const el = {
   inlineDiscountRow: document.getElementById("inline-discount-row"),
   inlineDiscountVal: document.getElementById("inline-discount-val"),
   inlineGrandVal: document.getElementById("inline-grand-val"),
-  inlineSplitPreview: document.getElementById("inline-split-preview"),
-  inlineSplitEgp: document.getElementById("inline-split-egp"),
-  inlineSplitPiastre: document.getElementById("inline-split-piastre"),
-  inlineTafqeet: document.getElementById("inline-tafqeet"),
   stickyGrandVal: document.getElementById("sticky-grand-val"),
 
   toggleSplitEgp: document.getElementById("toggle-split-egp"),
@@ -117,15 +109,14 @@ const el = {
   btnCloseHistoryDesktop: document.getElementById("btn-close-history-desktop"),
 
   btnStickyPreview: document.getElementById("btn-sticky-preview"),
-  btnExportPdfSticky: document.getElementById("btn-export-pdf-sticky"),
-  btnExportPdfInline: document.getElementById("btn-export-pdf-inline"),
-  btnQuickPdfShare: document.getElementById("btn-quick-pdf-share"),
-  btnExportPng: document.getElementById("btn-export-png"),
+  btnExportOpenSticky: document.getElementById("btn-export-open-sticky"),
+  btnExportOpenPreview: document.getElementById("btn-export-open-preview"),
   btnPrintInvoice: document.getElementById("btn-print-invoice"),
 
+  historySearch: document.getElementById("input-history-search"),
+  historyList: document.getElementById("history-list"),
+
   exportModal: document.getElementById("export-modal"),
-  exportSheetMeta: document.getElementById("export-sheet-meta"),
-  exportEmptyWarning: document.getElementById("export-empty-warning"),
   exportViewOptions: document.getElementById("export-view-options"),
   exportViewLoading: document.getElementById("export-view-loading"),
   exportLoadingText: document.getElementById("export-loading-text"),
@@ -134,19 +125,11 @@ const el = {
   btnCloseExportModal: document.getElementById("btn-close-export-modal"),
   btnExportReadyShare: document.getElementById("btn-export-ready-share"),
   btnExportReadyDownload: document.getElementById("btn-export-ready-download"),
-  btnExportReadyBack: document.getElementById("btn-export-ready-back"),
-  exportSizePills: Array.from(document.querySelectorAll("[data-export-size]")),
   exportActionButtons: Array.from(document.querySelectorAll("[data-export-action]")),
-  lastUsedBadges: Array.from(document.querySelectorAll("[data-last-badge]")),
 
-  historySearch: document.getElementById("input-history-search"),
-  historyList: document.getElementById("history-list"),
-
-  shareModal: document.getElementById("share-modal"),
-  shareModalFileName: document.getElementById("share-modal-file-name"),
-  btnShareNow: document.getElementById("btn-share-now"),
-  btnShareFallbackDownload: document.getElementById("btn-share-fallback-download"),
-  btnCloseShareModal: document.getElementById("btn-close-share-modal"),
+  installModal: document.getElementById("install-modal"),
+  installModalDesc: document.getElementById("install-modal-desc"),
+  btnCloseInstallModal: document.getElementById("btn-close-install-modal"),
 
   settingsModal: document.getElementById("settings-modal"),
   btnOpenSettings: document.getElementById("btn-open-settings"),
@@ -154,10 +137,6 @@ const el = {
   settingShopName: document.getElementById("setting-shop-name"),
   settingInvoiceTitle: document.getElementById("setting-invoice-title"),
   settingNextNumber: document.getElementById("setting-next-number"),
-  settingPaperSize: document.getElementById("setting-paper-size"),
-  settingCustomSizeFields: document.getElementById("setting-custom-size-fields"),
-  settingCustomWidth: document.getElementById("setting-custom-width"),
-  settingCustomHeight: document.getElementById("setting-custom-height"),
   btnSaveSettings: document.getElementById("btn-save-settings"),
 
   confirmModal: document.getElementById("confirm-modal"),
@@ -172,20 +151,8 @@ const el = {
 };
 
 // ---------------------------------------------------------------------------
-// UI Helpers
+// Helpers
 // ---------------------------------------------------------------------------
-function showToast(message, type = "info", duration = 3600) {
-  const toast = document.createElement("div");
-  toast.className = `toast ${type === "error" ? "toast-error" : type === "success" ? "toast-success" : ""}`;
-  toast.textContent = message;
-  el.toastContainer.appendChild(toast);
-  setTimeout(() => {
-    toast.style.opacity = "0";
-    toast.style.transition = "opacity 0.25s ease";
-    setTimeout(() => toast.remove(), 260);
-  }, duration);
-}
-
 function haptic(ms = 12) {
   try {
     if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
@@ -196,9 +163,16 @@ function haptic(ms = 12) {
   }
 }
 
-function setBusy(isBusy, message = "جارٍ تجهيز الفاتورة...") {
-  el.busyMessage.textContent = message;
-  el.busyOverlay.hidden = !isBusy;
+function showToast(message, type = "info", duration = 2800) {
+  const toast = document.createElement("div");
+  toast.className = `toast ${type === "error" ? "toast-error" : type === "success" ? "toast-success" : ""}`;
+  toast.textContent = message;
+  el.toastContainer.appendChild(toast);
+  setTimeout(() => {
+    toast.style.opacity = "0";
+    toast.style.transition = "opacity 0.22s ease";
+    setTimeout(() => toast.remove(), 240);
+  }, duration);
 }
 
 function openConfirm(title, description, onConfirm) {
@@ -218,28 +192,66 @@ function mountFixedTopbarLogo() {
 }
 
 // ---------------------------------------------------------------------------
-// Persistence Helpers
+// PWA Add to Home Screen
+// ---------------------------------------------------------------------------
+function isStandaloneMode() {
+  return (
+    window.matchMedia?.("(display-mode: standalone)").matches ||
+    window.navigator.standalone === true
+  );
+}
+
+function updateInstallButtonVisibility() {
+  if (!el.btnInstallApp) return;
+  el.btnInstallApp.hidden = isStandaloneMode();
+}
+
+function isIosDevice() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent || "");
+}
+
+async function handleInstallClick() {
+  haptic(10);
+  if (state.deferredInstallPrompt) {
+    state.deferredInstallPrompt.prompt();
+    try {
+      const choice = await state.deferredInstallPrompt.userChoice;
+      if (choice?.outcome === "accepted") {
+        el.btnInstallApp.hidden = true;
+        showToast("تمت إضافة التطبيق للشاشة الرئيسية.", "success");
+      }
+    } catch {
+      // Ignored
+    }
+    state.deferredInstallPrompt = null;
+    return;
+  }
+
+  // Helpful short guide when browser doesn't trigger native prompt (e.g. iOS Safari or Chrome desktop)
+  if (isIosDevice()) {
+    el.installModalDesc.innerHTML =
+      'اضغط زر المشاركة <strong>↑</strong> في المتصفح ثم اختر <strong>«إضافة إلى الشاشة الرئيسية»</strong>.';
+  } else {
+    el.installModalDesc.innerHTML =
+      'من قائمة المتصفح (<strong>⋮</strong>) اختر <strong>«إضافة إلى الشاشة الرئيسية»</strong> أو <strong>«تثبيت التطبيق»</strong>.';
+  }
+  el.installModal.hidden = false;
+}
+
+// ---------------------------------------------------------------------------
+// Persistence
 // ---------------------------------------------------------------------------
 function persistSettings() {
   const res = saveSettings(state.settings);
   state.settings = res.value;
-  if (!res.ok) {
-    showToast("تعذر حفظ الإعدادات في الذاكرة المحلية.", "error");
-  }
 }
 
 function scheduleDraftSave() {
-  el.draftSaveIndicator.textContent = "جارٍ الحفظ...";
   clearTimeout(state.draftSaveTimer);
   state.draftSaveTimer = setTimeout(() => {
     const res = saveDraft(state.draft, state.settings.nextInvoiceNumber);
-    if (res.ok) {
-      el.draftSaveIndicator.textContent = "محفوظة تلقائياً";
-    } else if (res.reason === "quota") {
-      el.draftSaveIndicator.textContent = "المساحة ممتلئة";
-      showToast("مساحة التخزين المحلي ممتلئة — يُرجى حذف فواتير قديمة من السجل.", "error");
-    } else {
-      el.draftSaveIndicator.textContent = "وضع التصفح الخاص";
+    if (!res.ok && res.reason === "quota") {
+      showToast("المساحة ممتلئة — احذف فواتير قديمة من السجل.", "error");
     }
   }, 180);
 }
@@ -247,7 +259,6 @@ function scheduleDraftSave() {
 function saveDraftImmediately() {
   clearTimeout(state.draftSaveTimer);
   saveDraft(state.draft, state.settings.nextInvoiceNumber);
-  el.draftSaveIndicator.textContent = "محفوظة تلقائياً";
 }
 
 function hasUnsavedDraftContent() {
@@ -255,9 +266,7 @@ function hasUnsavedDraftContent() {
   if (String(state.draft.discount || "").trim()) return true;
   if (String(state.draft.notes || "").trim()) return true;
   return state.draft.items.some(
-    (it) =>
-      String(it.name || "").trim() !== "" ||
-      String(it.unitPrice || "").trim() !== ""
+    (it) => String(it.name || "").trim() !== "" || String(it.unitPrice || "").trim() !== ""
   );
 }
 
@@ -282,9 +291,7 @@ function setActiveTab(tab) {
     el.btnStickyPreview.textContent = "معاينة";
   }
 
-  if (tab === "history") {
-    renderHistoryList();
-  }
+  if (tab === "history") renderHistoryList();
 }
 
 function syncHeaderAndOptions() {
@@ -308,27 +315,19 @@ function syncHeaderAndOptions() {
   el.themeButtons.forEach((btn) => {
     btn.classList.toggle("is-active", btn.dataset.theme === state.settings.paperTheme);
   });
-  el.exportSizePills.forEach((btn) => {
-    btn.classList.toggle("is-active", btn.dataset.exportSize === state.settings.paperSize);
-  });
-  el.lastUsedBadges.forEach((badge) => {
-    badge.hidden = badge.dataset.lastBadge !== state.settings.lastExportFormat;
-  });
   el.btnQuickSplitEgp.classList.toggle("is-active", state.settings.splitEgp);
 
   const dims = getResolvedPaperDimensions(state.settings);
   el.previewSizePill.textContent =
-    dims.key === "80mm" ? "80mm حراري" : dims.key === "custom" ? `${dims.widthMm}×${dims.heightMm}مم` : dims.key;
+    dims.key === "80mm" ? "80mm" : dims.key === "custom" ? `${dims.widthMm}×${dims.heightMm}` : dims.key;
 
   updatePrintPageStyle(dims);
 }
 
 function updatePrintPageStyle(dims) {
-  if (dims.dynamicHeight) {
-    el.dynamicPrintPage.textContent = `@page { size: ${dims.widthMm}mm auto; margin: 0; }`;
-  } else {
-    el.dynamicPrintPage.textContent = `@page { size: ${dims.widthMm}mm ${dims.heightMm}mm; margin: 0; }`;
-  }
+  el.dynamicPrintPage.textContent = dims.dynamicHeight
+    ? `@page { size: ${dims.widthMm}mm auto; margin: 0; }`
+    : `@page { size: ${dims.widthMm}mm ${dims.heightMm}mm; margin: 0; }`;
 }
 
 function syncFormMetaInputs() {
@@ -348,10 +347,7 @@ function syncFormMetaInputs() {
 
 function renderItemsList() {
   const canRemove = state.draft.items.length > 1;
-  el.itemsCountLabel.textContent =
-    state.draft.items.length === 1 ? "صنف واحد" : `${state.draft.items.length} أصناف`;
-
-  const html = state.draft.items
+  el.itemsList.innerHTML = state.draft.items
     .map((item, idx) => {
       const linePiastres = calculateLineTotalPiastres(item.quantity, item.unitPrice);
       const { pounds, piastres } = splitEgp(linePiastres);
@@ -362,37 +358,30 @@ function renderItemsList() {
             type="text"
             class="input item-name-input"
             data-field="name"
-            placeholder="اسم الصنف (مثال: بن تركي فاتح)"
+            placeholder="الصنف"
             value="${escapeHtml(item.name)}"
           />
           <button
             type="button"
             class="btn-remove-item"
             data-action="remove"
-            aria-label="حذف الصنف"
+            aria-label="حذف"
             ${canRemove ? "" : "disabled"}
           >
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="3 6 5 6 21 6"/>
               <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
-              <path d="M10 11v6M14 11v6"/>
             </svg>
           </button>
         </div>
 
         <div class="item-card-bottom">
           <div>
-            <span class="item-mini-label">الفئة / السعر</span>
-            <input
-              type="text"
-              class="input input-num"
-              dir="ltr"
-              inputmode="decimal"
-              data-field="unitPrice"
-              placeholder="0.00"
-              value="${escapeHtml(item.unitPrice)}"
-              autocomplete="off"
-            />
+            <span class="item-mini-label">الإجمالي</span>
+            <div class="item-line-total-box">
+              <span class="item-line-total-val" data-line-total>${escapeHtml(formatEgp(linePiastres))}</span>
+              <span class="item-line-total-sub" data-line-split ${state.settings.splitEgp ? "" : "hidden"}>${escapeHtml(pounds)} ج | ${escapeHtml(piastres)} ق</span>
+            </div>
           </div>
           <div>
             <span class="item-mini-label">الكمية</span>
@@ -408,18 +397,22 @@ function renderItemsList() {
             />
           </div>
           <div>
-            <span class="item-mini-label">الإجمالي</span>
-            <div class="item-line-total-box">
-              <span class="item-line-total-val" data-line-total>${escapeHtml(formatEgp(linePiastres))}</span>
-              <span class="item-line-total-sub" data-line-split ${state.settings.splitEgp ? "" : "hidden"}>${escapeHtml(pounds)} ج | ${escapeHtml(piastres)} ق</span>
-            </div>
+            <span class="item-mini-label">الفئة</span>
+            <input
+              type="text"
+              class="input input-num"
+              dir="ltr"
+              inputmode="decimal"
+              data-field="unitPrice"
+              placeholder="0.00"
+              value="${escapeHtml(item.unitPrice)}"
+              autocomplete="off"
+            />
           </div>
         </div>
       </div>`;
     })
     .join("");
-
-  el.itemsList.innerHTML = html;
 }
 
 function updateLiveTotalsUI() {
@@ -429,7 +422,6 @@ function updateLiveTotalsUI() {
     state.settings.showDiscount
   );
 
-  // Update each item row line total in place (preserves focus & Android numeric keypad!)
   const itemCards = el.itemsList.querySelectorAll(".item-card");
   itemCards.forEach((card, idx) => {
     const linePiastres = totals.lineTotalsPiastres[idx] ?? 0;
@@ -452,23 +444,10 @@ function updateLiveTotalsUI() {
   const grandFormatted = `${formatEgp(totals.grandTotalPiastres)} ج.م`;
   el.inlineGrandVal.textContent = grandFormatted;
   el.stickyGrandVal.textContent = grandFormatted;
-
-  if (state.settings.splitEgp) {
-    const { pounds, piastres } = splitEgp(totals.grandTotalPiastres);
-    el.inlineSplitPreview.hidden = false;
-    el.inlineSplitEgp.textContent = pounds;
-    el.inlineSplitPiastre.textContent = piastres;
-  } else {
-    el.inlineSplitPreview.hidden = true;
-  }
-
-  el.inlineTafqeet.hidden = !state.settings.showTafqeet;
-  el.inlineTafqeet.textContent = tafqeetEgp(totals.grandTotalPiastres);
 }
 
 function renderPreviewSheet() {
   renderInvoiceInto(el.previewSheetHost, state.draft, state.settings);
-  // Schedule scaling cleanly after DOM layout updates
   cancelAnimationFrame(state.previewRaf);
   state.previewRaf = requestAnimationFrame(fitPreviewScale);
 }
@@ -479,18 +458,14 @@ function fitPreviewScale() {
   const dims = getResolvedPaperDimensions(state.settings);
   const availableWidth = Math.max(200, el.previewViewport.clientWidth - 20);
   const sheetNaturalWidthPx = sheet.offsetWidth || dims.widthMm * MM_TO_PX;
-  const sheetNaturalHeightPx = sheet.offsetHeight || 600;
+  const sheetNaturalHeightPx = sheet.offsetHeight || 500;
 
   const scale = Math.min(1, availableWidth / sheetNaturalWidthPx);
-  const scaledW = Math.round(sheetNaturalWidthPx * scale);
-  const scaledH = Math.round(sheetNaturalHeightPx * scale);
-
-  el.previewScaleBox.style.width = `${scaledW}px`;
-  el.previewScaleBox.style.height = `${scaledH}px`;
+  el.previewScaleBox.style.width = `${Math.round(sheetNaturalWidthPx * scale)}px`;
+  el.previewScaleBox.style.height = `${Math.round(sheetNaturalHeightPx * scale)}px`;
   el.previewSheetHost.style.width = `${sheetNaturalWidthPx}px`;
   el.previewSheetHost.style.transform = `scale(${scale})`;
   el.previewSheetHost.style.transformOrigin = "top right";
-  // Keep visually centered inside the exact scaled wrapper in RTL
   el.previewSheetHost.style.position = "absolute";
   el.previewSheetHost.style.top = "0";
   el.previewSheetHost.style.right = "0";
@@ -507,35 +482,33 @@ function renderHistoryList() {
   const query = String(el.historySearch.value || "").trim().toLowerCase();
   const filtered = state.history.filter((entry) => {
     if (!query) return true;
-    const num = String(entry.invoiceNumber || "").toLowerCase();
-    const cust = String(entry.customerName || "").toLowerCase();
-    return num.includes(query) || cust.includes(query);
+    return (
+      String(entry.invoiceNumber || "").toLowerCase().includes(query) ||
+      String(entry.customerName || "").toLowerCase().includes(query)
+    );
   });
 
   if (filtered.length === 0) {
     el.historyList.innerHTML = `<div class="history-empty">${
-      state.history.length === 0
-        ? "لا توجد فواتير محفوظة بعد. عند تصدير PDF أو الضغط على «حفظ في السجل» ستظهر الفواتير هنا."
-        : "لا توجد نتائج مطابقة للبحث."
+      state.history.length === 0 ? "لا توجد فواتير محفوظة." : "لا توجد نتائج."
     }</div>`;
     return;
   }
 
   el.historyList.innerHTML = filtered
     .map((entry) => {
-      const itemCount = Array.isArray(entry.items) ? entry.items.length : 0;
       const customer = String(entry.customerName || "").trim() || "عميل نقدي";
       return `<article class="history-card" data-history-id="${escapeHtml(entry.id)}">
         <div class="history-card-top">
           <div>
             <h3 class="history-card-title">#${escapeHtml(entry.invoiceNumber)} — ${escapeHtml(customer)}</h3>
-            <div class="history-card-meta"><span dir="ltr">${escapeHtml(formatDisplayDate(entry.date))}</span> • ${itemCount} ${itemCount === 1 ? "صنف" : "أصناف"}</div>
+            <div class="history-card-meta"><span dir="ltr">${escapeHtml(formatDisplayDate(entry.date))}</span></div>
           </div>
           <div class="history-card-total">${escapeHtml(formatEgp(entry.grandTotalPiastres || 0))} ج.م</div>
         </div>
         <div class="history-card-actions">
-          <button type="button" class="btn btn-secondary" data-history-action="open">فتح / تعديل</button>
-          <button type="button" class="btn btn-secondary" data-history-action="duplicate">تكرار</button>
+          <button type="button" class="btn btn-secondary" data-history-action="open">فتح</button>
+          <button type="button" class="btn btn-secondary" data-history-action="duplicate">نسخ</button>
           <button type="button" class="btn btn-ghost" data-history-action="delete" style="color:var(--danger);">حذف</button>
         </div>
       </article>`;
@@ -553,7 +526,7 @@ function refreshAll({ rebuildItems = false } = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Invoice Actions (History, New, Edit, Duplicate)
+// History & Draft Actions
 // ---------------------------------------------------------------------------
 function saveCurrentToHistory({ silent = false } = {}) {
   const totals = calculateInvoiceTotals(
@@ -562,7 +535,6 @@ function saveCurrentToHistory({ silent = false } = {}) {
     state.settings.showDiscount
   );
 
-  const nowIso = new Date().toISOString();
   const existingIdx = state.draft.editingHistoryId
     ? state.history.findIndex((h) => h.id === state.draft.editingHistoryId)
     : -1;
@@ -584,16 +556,12 @@ function saveCurrentToHistory({ silent = false } = {}) {
     notes: state.draft.notes,
     showDiscount: state.settings.showDiscount,
     grandTotalPiastres: totals.grandTotalPiastres,
-    savedAt: nowIso,
+    savedAt: new Date().toISOString(),
   };
 
-  if (existingIdx >= 0) {
-    state.history[existingIdx] = record;
-  } else {
-    state.history.unshift(record);
-  }
+  if (existingIdx >= 0) state.history[existingIdx] = record;
+  else state.history.unshift(record);
 
-  // Advance nextInvoiceNumber if current invoice matches or exceeds it
   state.settings.nextInvoiceNumber = computeNextInvoiceNumber(
     state.draft.invoiceNumber,
     state.history,
@@ -607,36 +575,24 @@ function saveCurrentToHistory({ silent = false } = {}) {
   updateHistoryBadge();
   syncFormMetaInputs();
 
-  if (!res.ok) {
-    if (!silent) showToast("تعذر الحفظ في السجل (المساحة ممتلئة).", "error");
-    return false;
+  if (!silent) {
+    showToast(res.ok ? `تم حفظ #${record.invoiceNumber}` : "تعذر الحفظ", res.ok ? "success" : "error");
   }
-  if (!silent) showToast(`تم حفظ الفاتورة #${record.invoiceNumber} في السجل.`, "success");
-  return true;
 }
 
 function startNewInvoice({ force = false } = {}) {
   const execute = () => {
-    const nextNum = computeNextInvoiceNumber(
-      "",
-      state.history,
-      state.settings.nextInvoiceNumber
-    );
+    const nextNum = computeNextInvoiceNumber("", state.history, state.settings.nextInvoiceNumber);
     state.settings.nextInvoiceNumber = nextNum;
     state.draft = createDefaultDraft(nextNum);
     persistSettings();
     saveDraftImmediately();
     refreshAll({ rebuildItems: true });
     setActiveTab("form");
-    showToast(`بدأت فاتورة جديدة رقم #${nextNum}`, "info", 2200);
   };
 
   if (!force && hasUnsavedDraftContent() && !state.draft.editingHistoryId) {
-    openConfirm(
-      "بدء فاتورة جديدة؟",
-      "سيتم مسح الأصناف وبيانات العميل الحالية وزيادة رقم الفاتورة تلقائياً.",
-      execute
-    );
+    openConfirm("فاتورة جديدة؟", "سيتم مسح البيانات الحالية.", execute);
     return;
   }
   execute();
@@ -647,11 +603,7 @@ function loadHistoryEntry(id, { asDuplicate = false } = {}) {
   if (!entry) return;
 
   if (asDuplicate) {
-    const nextNum = computeNextInvoiceNumber(
-      "",
-      state.history,
-      state.settings.nextInvoiceNumber
-    );
+    const nextNum = computeNextInvoiceNumber("", state.history, state.settings.nextInvoiceNumber);
     state.draft = {
       invoiceNumber: String(nextNum),
       date: getTodayLocalIso(),
@@ -667,7 +619,6 @@ function loadHistoryEntry(id, { asDuplicate = false } = {}) {
       editingHistoryId: null,
       updatedAt: new Date().toISOString(),
     };
-    showToast(`تم نسخ الفاتورة برقم جديد #${nextNum}`, "success");
   } else {
     state.draft = {
       invoiceNumber: entry.invoiceNumber || "1",
@@ -679,7 +630,6 @@ function loadHistoryEntry(id, { asDuplicate = false } = {}) {
       editingHistoryId: entry.id,
       updatedAt: new Date().toISOString(),
     };
-    showToast(`تم فتح الفاتورة #${entry.invoiceNumber} للتعديل`, "info");
   }
 
   saveDraftImmediately();
@@ -690,25 +640,20 @@ function loadHistoryEntry(id, { asDuplicate = false } = {}) {
 function deleteHistoryEntry(id) {
   const entry = state.history.find((h) => h.id === id);
   if (!entry) return;
-  openConfirm(
-    `حذف الفاتورة #${entry.invoiceNumber}؟`,
-    "سيتم حذف هذه الفاتورة نهائياً من السجل المحلي على هذا الجهاز.",
-    () => {
-      state.history = state.history.filter((h) => h.id !== id);
-      if (state.draft.editingHistoryId === id) {
-        state.draft.editingHistoryId = null;
-        saveDraftImmediately();
-        syncFormMetaInputs();
-      }
-      saveHistory(state.history);
-      renderHistoryList();
-      showToast("تم حذف الفاتورة من السجل.", "info", 2200);
+  openConfirm(`حذف #${entry.invoiceNumber}؟`, "لا يمكن التراجع بعد الحذف.", () => {
+    state.history = state.history.filter((h) => h.id !== id);
+    if (state.draft.editingHistoryId === id) {
+      state.draft.editingHistoryId = null;
+      saveDraftImmediately();
+      syncFormMetaInputs();
     }
-  );
+    saveHistory(state.history);
+    renderHistoryList();
+  });
 }
 
 // ---------------------------------------------------------------------------
-// Export / Share / Print Flows (Unified High-UX Bottom Sheet)
+// Simple 2-Option Export Sheet (PDF or Image)
 // ---------------------------------------------------------------------------
 function setExportSheetView(mode, message = "") {
   el.exportViewOptions.hidden = mode !== "options";
@@ -719,23 +664,8 @@ function setExportSheetView(mode, message = "") {
   }
 }
 
-function updateExportSheetMeta() {
-  const totals = calculateInvoiceTotals(
-    state.draft.items,
-    state.draft.discount,
-    state.settings.showDiscount
-  );
-  const customer = String(state.draft.customerName || "").trim() || "عميل نقدي";
-  el.exportSheetMeta.textContent = `#${state.draft.invoiceNumber || "1"} • ${customer} • ${formatEgp(totals.grandTotalPiastres)} ج.م`;
-  el.exportEmptyWarning.hidden = state.draft.items.some(
-    (it) => String(it.name || "").trim() !== "" || String(it.unitPrice || "").trim() !== ""
-  );
-  syncHeaderAndOptions();
-}
-
 function openExportSheet() {
   haptic(10);
-  updateExportSheetMeta();
   setExportSheetView("options");
   el.exportModal.hidden = false;
 }
@@ -744,168 +674,49 @@ function closeExportSheet() {
   el.exportModal.hidden = true;
 }
 
-function rememberExportFormat(fmt) {
-  state.settings.lastExportFormat = fmt;
-  persistSettings();
-  el.lastUsedBadges.forEach((badge) => {
-    badge.hidden = badge.dataset.lastBadge !== fmt;
-  });
-}
-
-function openShareRecoveryModal(payload) {
-  state.pendingSharePayload = payload;
-  if (!el.exportModal.hidden) {
-    el.exportReadyFileName.textContent = payload.file.name;
-    setExportSheetView("ready");
-    return;
-  }
-  el.shareModalFileName.textContent = payload.file.name;
-  el.shareModal.hidden = false;
-}
-
-function closeShareRecoveryModal() {
-  el.shareModal.hidden = true;
-}
-
 async function runExportAction(action) {
   haptic(12);
-  const inSheet = !el.exportModal.hidden;
-
-  const showProgress = (msg) => {
-    if (inSheet) setExportSheetView("loading", msg);
-    else setBusy(true, msg);
-  };
-  const hideProgress = () => {
-    if (inSheet) setExportSheetView("options");
-    else setBusy(false);
-  };
-
   if (action === "print") {
     closeExportSheet();
     handlePrintInvoice();
     return;
   }
 
-  if (action === "copy-text") {
-    rememberExportFormat("text");
-    saveCurrentToHistory({ silent: true });
-    try {
-      const text = buildWhatsappText(state.draft, state.settings);
-      await copyTextToClipboard(text);
-      closeExportSheet();
-      showToast("تم نسخ ملخص الفاتورة — جاهز للّصق في واتساب.", "success", 3200);
-    } catch {
-      showToast("تعذر النسخ التلقائي على هذا المتصفح.", "error", 3200);
-    }
-    return;
-  }
-
   saveCurrentToHistory({ silent: true });
+  const isPdf = action === "share-pdf";
+  setExportSheetView("loading", isPdf ? "جارٍ تجهيز PDF..." : "جارٍ تجهيز الصورة...");
 
-  if (action === "download-pdf") {
-    rememberExportFormat("pdf");
-    showProgress("جارٍ تجهيز ملف PDF للتحميل...");
-    try {
-      const { blob, filename } = await generateInvoicePdf(state.draft, state.settings);
-      downloadBlob(blob, filename);
-      hideProgress();
-      closeExportSheet();
-      showToast(`تم تحميل ${filename}`, "success", 2800);
-    } catch (err) {
-      hideProgress();
-      showToast(`تعذر تحميل PDF: ${err?.message || "خطأ غير متوقع"}`, "error", 4500);
+  try {
+    const result = isPdf
+      ? await generateInvoicePdf(state.draft, state.settings)
+      : await generateInvoiceImage(state.draft, state.settings, "png");
+
+    const title = `فاتورة ${state.settings.shopName} #${state.draft.invoiceNumber}`;
+    const outcome = await executeShareDecision({ file: result.file, title, text: title });
+
+    if (outcome.status === "aborted") {
+      setExportSheetView("options");
+      return;
     }
-    return;
-  }
 
-  if (action === "download-png") {
-    rememberExportFormat("png");
-    showProgress("جارٍ تجهيز الصورة للتحميل...");
-    try {
-      const { blob, filename } = await generateInvoicePng(state.draft, state.settings);
-      downloadBlob(blob, filename);
-      hideProgress();
-      closeExportSheet();
-      showToast(`تم تحميل ${filename}`, "success", 2800);
-    } catch (err) {
-      hideProgress();
-      showToast(`تعذر تحميل الصورة: ${err?.message || "خطأ غير متوقع"}`, "error", 4500);
+    if (outcome.status === "needs_gesture") {
+      state.pendingSharePayload = outcome;
+      el.exportReadyFileName.textContent = outcome.file.name;
+      setExportSheetView("ready");
+      return;
     }
-    return;
-  }
 
-  if (action === "share-pdf" || action === "share-png" || action === "share-jpeg") {
-    const isPdf = action === "share-pdf";
-    const imgFmt = action === "share-jpeg" ? "jpeg" : "png";
-    rememberExportFormat(isPdf ? "pdf" : imgFmt);
-    showProgress(
-      isPdf
-        ? "جارٍ تجهيز ملف PDF..."
-        : imgFmt === "jpeg"
-          ? "جارٍ تجهيز صورة JPG خفيفة..."
-          : "جارٍ تجهيز صورة PNG عالية الدقة..."
-    );
-
-    try {
-      const result = isPdf
-        ? await generateInvoicePdf(state.draft, state.settings)
-        : await generateInvoiceImage(state.draft, state.settings, imgFmt);
-
-      const title = `فاتورة ${state.settings.shopName} #${state.draft.invoiceNumber}`;
-      const text = `فاتورة مبيعات من «${state.settings.shopName}» — رقم #${state.draft.invoiceNumber}`;
-
-      if (!inSheet) setBusy(false);
-
-      const outcome = await executeShareDecision({ file: result.file, title, text });
-
-      if (outcome.status === "aborted") {
-        if (inSheet) setExportSheetView("options");
-        return;
-      }
-
-      if (outcome.status === "needs_gesture") {
-        openShareRecoveryModal(outcome);
-        return;
-      }
-
-      if (inSheet) closeExportSheet();
-
-      if (outcome.status === "downloaded_fallback") {
-        if (outcome.reason === "insecure_context") {
-          showToast(
-            "تم تحميل الملف. للمشاركة المباشرة على أندرويد افتح التطبيق عبر رابط https:// في Chrome.",
-            "info",
-            5200
-          );
-        } else if (outcome.reason === "unsupported") {
-          showToast(
-            `المتصفح الحالي لا يدعم مشاركة الملفات مباشرة — تم تحميل ${result.filename} بدلاً من ذلك.`,
-            "info",
-            4500
-          );
-        } else {
-          showToast(`تعذرت المشاركة المباشرة — تم تحميل ${result.filename}`, "info", 4200);
-        }
-        return;
-      }
-
-      if (outcome.status === "shared") {
-        showToast("تمت مشاركة الفاتورة بنجاح.", "success", 2400);
-      }
-    } catch (err) {
-      hideProgress();
-      console.error(err);
-      showToast(`تعذر التصدير: ${err?.message || "خطأ غير متوقع"}`, "error", 4800);
+    closeExportSheet();
+    if (outcome.status === "downloaded_fallback") {
+      showToast(`تم تحميل ${result.filename}`, "success");
+    } else if (outcome.status === "shared") {
+      showToast("تمت المشاركة.", "success", 2000);
     }
+  } catch (err) {
+    setExportSheetView("options");
+    console.error(err);
+    showToast("تعذر التصدير.", "error");
   }
-}
-
-async function handleExportPdfShare() {
-  return runExportAction("share-pdf");
-}
-
-async function handleExportPng() {
-  return runExportAction("share-png");
 }
 
 function handlePrintInvoice() {
@@ -923,10 +734,6 @@ function openSettingsModal() {
   el.settingShopName.value = state.settings.shopName;
   el.settingInvoiceTitle.value = state.settings.invoiceTitle;
   el.settingNextNumber.value = String(state.settings.nextInvoiceNumber);
-  el.settingPaperSize.value = state.settings.paperSize;
-  el.settingCustomWidth.value = String(state.settings.customWidthMm);
-  el.settingCustomHeight.value = String(state.settings.customHeightMm);
-  el.settingCustomSizeFields.hidden = state.settings.paperSize !== "custom";
   el.settingsModal.hidden = false;
 }
 
@@ -938,56 +745,58 @@ function saveSettingsFromModal() {
   state.settings.shopName = el.settingShopName.value.trim() || "المحل";
   state.settings.invoiceTitle = el.settingInvoiceTitle.value.trim() || "فاتورة مبيعات";
   state.settings.nextInvoiceNumber = Math.max(1, Math.floor(Number(el.settingNextNumber.value) || 1));
-  state.settings.paperSize = el.settingPaperSize.value;
-  if (state.settings.paperSize === "custom") {
-    state.settings.customWidthMm = clampMm(el.settingCustomWidth.value, 58, 420, 160);
-    state.settings.customHeightMm = clampMm(el.settingCustomHeight.value, 80, 594, 220);
-  }
   persistSettings();
   closeSettingsModal();
   refreshAll({ rebuildItems: false });
-  showToast("تم حفظ الإعدادات.", "success", 2200);
+  showToast("تم الحفظ.", "success", 1800);
 }
 
 // ---------------------------------------------------------------------------
-// Event Listeners
+// Events
 // ---------------------------------------------------------------------------
 function bindEvents() {
-  // Mobile tabs
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    state.deferredInstallPrompt = e;
+    updateInstallButtonVisibility();
+  });
+  window.addEventListener("appinstalled", () => {
+    state.deferredInstallPrompt = null;
+    if (el.btnInstallApp) el.btnInstallApp.hidden = true;
+  });
+
+  el.btnInstallApp?.addEventListener("click", handleInstallClick);
+  el.btnCloseInstallModal?.addEventListener("click", () => {
+    el.installModal.hidden = true;
+  });
+
   el.tabButtons.forEach((btn) => {
     btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
   });
 
-  // Desktop history toggles
   el.btnOpenHistoryDesktop?.addEventListener("click", () => setActiveTab("history"));
   el.btnCloseHistoryDesktop?.addEventListener("click", () => setActiveTab("preview"));
 
-  // Top bar actions
   el.btnNewInvoice.addEventListener("click", () => startNewInvoice());
   el.btnCancelEdit.addEventListener("click", () => startNewInvoice({ force: true }));
   el.btnOpenSettings.addEventListener("click", openSettingsModal);
   el.btnCloseSettings.addEventListener("click", closeSettingsModal);
   el.btnSaveSettings.addEventListener("click", saveSettingsFromModal);
-  el.settingPaperSize.addEventListener("change", () => {
-    el.settingCustomSizeFields.hidden = el.settingPaperSize.value !== "custom";
-  });
 
-  // Close modals when tapping backdrop or pressing Escape
-  [el.settingsModal, el.shareModal, el.confirmModal, el.exportModal].forEach((backdrop) => {
-    backdrop.addEventListener("click", (e) => {
+  [el.settingsModal, el.confirmModal, el.exportModal, el.installModal].forEach((backdrop) => {
+    backdrop?.addEventListener("click", (e) => {
       if (e.target === backdrop) backdrop.hidden = true;
     });
   });
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      [el.settingsModal, el.shareModal, el.confirmModal, el.exportModal].forEach((m) => {
-        if (!m.hidden) m.hidden = true;
+      [el.settingsModal, el.confirmModal, el.exportModal, el.installModal].forEach((m) => {
+        if (m && !m.hidden) m.hidden = true;
       });
     }
   });
 
-  // Confirm modal
   el.btnConfirmCancel.addEventListener("click", closeConfirm);
   el.btnConfirmOk.addEventListener("click", () => {
     const fn = state.pendingConfirmAction;
@@ -995,47 +804,39 @@ function bindEvents() {
     if (typeof fn === "function") fn();
   });
 
-  // Invoice header inputs
   el.inputInvoiceNumber.addEventListener("input", () => {
     state.draft.invoiceNumber = el.inputInvoiceNumber.value;
     scheduleDraftSave();
     renderPreviewSheet();
   });
-
   el.inputDate.addEventListener("input", () => {
     state.draft.date = el.inputDate.value || getTodayLocalIso();
     scheduleDraftSave();
     renderPreviewSheet();
   });
-
   el.inputCustomerName.addEventListener("input", () => {
     state.draft.customerName = el.inputCustomerName.value;
     scheduleDraftSave();
     renderPreviewSheet();
   });
-
   el.inputDiscount.addEventListener("input", () => {
     state.draft.discount = el.inputDiscount.value;
     updateLiveTotalsUI();
     scheduleDraftSave();
     renderPreviewSheet();
   });
-
   el.inputNotes.addEventListener("input", () => {
     state.draft.notes = el.inputNotes.value;
     scheduleDraftSave();
     renderPreviewSheet();
   });
 
-  // Item list delegation (keeps numeric keypad open while typing!)
   el.itemsList.addEventListener("input", (e) => {
     const input = e.target.closest("input[data-field]");
     if (!input) return;
     const card = input.closest(".item-card");
-    const id = card?.dataset.itemId;
-    const item = state.draft.items.find((x) => x.id === id);
+    const item = state.draft.items.find((x) => x.id === card?.dataset.itemId);
     if (!item) return;
-
     item[input.dataset.field] = input.value;
     updateLiveTotalsUI();
     scheduleDraftSave();
@@ -1045,13 +846,35 @@ function bindEvents() {
   el.itemsList.addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-action='remove']");
     if (!btn || state.draft.items.length <= 1) return;
-    const card = btn.closest(".item-card");
-    const id = card?.dataset.itemId;
+    const id = btn.closest(".item-card")?.dataset.itemId;
     state.draft.items = state.draft.items.filter((x) => x.id !== id);
     renderItemsList();
     updateLiveTotalsUI();
     scheduleDraftSave();
     renderPreviewSheet();
+  });
+
+  el.itemsList.addEventListener("focusin", (e) => {
+    const input = e.target.closest("input[data-field='quantity']");
+    if (input && input.value.trim() === "1") {
+      setTimeout(() => input.select(), 0);
+    }
+  });
+
+  el.itemsList.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const input = e.target.closest("input[data-field]");
+    if (!input) return;
+    const card = input.closest(".item-card");
+    if (!card) return;
+    e.preventDefault();
+    if (input.dataset.field === "name") card.querySelector("input[data-field='unitPrice']")?.focus();
+    else if (input.dataset.field === "unitPrice") card.querySelector("input[data-field='quantity']")?.focus();
+    else {
+      const nextCard = card.nextElementSibling;
+      if (nextCard) nextCard.querySelector("input[data-field='name']")?.focus();
+      else el.btnAddItem.click();
+    }
   });
 
   el.btnAddItem.addEventListener("click", () => {
@@ -1062,43 +885,9 @@ function bindEvents() {
     updateLiveTotalsUI();
     scheduleDraftSave();
     renderPreviewSheet();
-
-    const newCard = el.itemsList.querySelector(`[data-item-id="${newItem.id}"] input[data-field="name"]`);
-    if (newCard) newCard.focus();
+    el.itemsList.querySelector(`[data-item-id="${newItem.id}"] input[data-field="name"]`)?.focus();
   });
 
-  // Auto-select default quantity "1" on focus so cashiers replace it in one tap
-  el.itemsList.addEventListener("focusin", (e) => {
-    const input = e.target.closest("input[data-field='quantity']");
-    if (input && input.value.trim() === "1") {
-      setTimeout(() => input.select(), 0);
-    }
-  });
-
-  // Fast keyboard Enter navigation: name -> price -> qty -> add next row
-  el.itemsList.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter") return;
-    const input = e.target.closest("input[data-field]");
-    if (!input) return;
-    const card = input.closest(".item-card");
-    if (!card) return;
-    e.preventDefault();
-    const field = input.dataset.field;
-    if (field === "name") {
-      card.querySelector("input[data-field='unitPrice']")?.focus();
-    } else if (field === "unitPrice") {
-      card.querySelector("input[data-field='quantity']")?.focus();
-    } else if (field === "quantity") {
-      const nextCard = card.nextElementSibling;
-      if (nextCard) {
-        nextCard.querySelector("input[data-field='name']")?.focus();
-      } else {
-        el.btnAddItem.click();
-      }
-    }
-  });
-
-  // Display options toggles
   const bindToggle = (checkbox, key) => {
     checkbox.addEventListener("change", () => {
       state.settings[key] = checkbox.checked;
@@ -1108,7 +897,6 @@ function bindEvents() {
       renderPreviewSheet();
     });
   };
-
   bindToggle(el.toggleSplitEgp, "splitEgp");
   bindToggle(el.toggleSerial, "showSerial");
   bindToggle(el.toggleDiscount, "showDiscount");
@@ -1124,7 +912,6 @@ function bindEvents() {
     renderPreviewSheet();
   });
 
-  // Paper theme selectors (drawer + preview dots)
   el.themeButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
       state.settings.paperTheme = btn.dataset.theme;
@@ -1134,7 +921,6 @@ function bindEvents() {
     });
   });
 
-  // Paper size selector
   el.selectPaperSize.addEventListener("change", () => {
     state.settings.paperSize = el.selectPaperSize.value;
     persistSettings();
@@ -1143,25 +929,21 @@ function bindEvents() {
   });
 
   const handleCustomDimChange = () => {
-    state.settings.customWidthMm = clampMm(el.inputCustomWidth.value, 58, 420, 160);
-    state.settings.customHeightMm = clampMm(el.inputCustomHeight.value, 80, 594, 220);
+    state.settings.customWidthMm = clampMm(el.inputCustomWidth.value, 58, 420, 148);
+    state.settings.customHeightMm = clampMm(el.inputCustomHeight.value, 80, 594, 210);
     persistSettings();
     syncHeaderAndOptions();
     renderPreviewSheet();
   };
-
   el.inputCustomWidth.addEventListener("change", handleCustomDimChange);
   el.inputCustomHeight.addEventListener("change", handleCustomDimChange);
 
-  // History actions
   el.btnSaveHistory.addEventListener("click", () => saveCurrentToHistory({ silent: false }));
   el.historySearch.addEventListener("input", renderHistoryList);
-
   el.historyList.addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-history-action]");
     if (!btn) return;
-    const card = btn.closest(".history-card");
-    const id = card?.dataset.historyId;
+    const id = btn.closest(".history-card")?.dataset.historyId;
     if (!id) return;
     const action = btn.dataset.historyAction;
     if (action === "open") loadHistoryEntry(id, { asDuplicate: false });
@@ -1169,84 +951,40 @@ function bindEvents() {
     else if (action === "delete") deleteHistoryEntry(id);
   });
 
-  // Sticky bar & Preview buttons -> open unified Export / Share Sheet
   el.btnStickyPreview.addEventListener("click", () => {
     setActiveTab(state.activeTab === "preview" ? "form" : "preview");
   });
-  el.btnExportPdfSticky.addEventListener("click", openExportSheet);
-  el.btnExportPdfInline.addEventListener("click", openExportSheet);
-  el.btnQuickPdfShare.addEventListener("click", handleExportPdfShare);
-  el.btnExportPng.addEventListener("click", handleExportPng);
+  el.btnExportOpenSticky.addEventListener("click", openExportSheet);
+  el.btnExportOpenPreview.addEventListener("click", openExportSheet);
   el.btnPrintInvoice.addEventListener("click", handlePrintInvoice);
 
-  // Unified Export Sheet wiring
   el.btnCloseExportModal.addEventListener("click", closeExportSheet);
-  el.exportSizePills.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      haptic(8);
-      state.settings.paperSize = btn.dataset.exportSize;
-      persistSettings();
-      syncHeaderAndOptions();
-      renderPreviewSheet();
-    });
-  });
   el.exportActionButtons.forEach((btn) => {
     btn.addEventListener("click", () => runExportAction(btn.dataset.exportAction));
   });
 
-  const handleFreshGestureShare = async () => {
+  el.btnExportReadyShare.addEventListener("click", async () => {
     const payload = state.pendingSharePayload;
-    if (!payload?.file) {
-      closeShareRecoveryModal();
-      setExportSheetView("options");
-      return;
-    }
+    if (!payload?.file) return closeExportSheet();
     try {
-      // Called synchronously inside fresh tap gesture!
-      await navigator.share({
-        files: [payload.file],
-        title: payload.title,
-        text: payload.text,
-      });
-      closeShareRecoveryModal();
+      await navigator.share({ files: [payload.file], title: payload.title, text: payload.text });
       closeExportSheet();
       state.pendingSharePayload = null;
-      showToast("تمت مشاركة الفاتورة بنجاح.", "success", 2400);
+      showToast("تمت المشاركة.", "success", 2000);
     } catch (err) {
-      if (err?.name === "AbortError") {
-        // Silent cancel
-        return;
-      }
-      showToast("تعذرت المشاركة المباشرة — يمكنك الضغط على «حفظ على الجهاز».", "error", 3800);
+      if (err?.name !== "AbortError") showToast("اضغط تحميل.", "error");
     }
-  };
+  });
 
-  el.btnExportReadyShare.addEventListener("click", handleFreshGestureShare);
   el.btnExportReadyDownload.addEventListener("click", () => {
     const payload = state.pendingSharePayload;
     if (payload?.file) {
       downloadBlob(payload.file, payload.file.name);
-      showToast(`تم تحميل ${payload.file.name}`, "success", 2800);
+      showToast(`تم تحميل ${payload.file.name}`, "success");
     }
     closeExportSheet();
   });
-  el.btnExportReadyBack.addEventListener("click", () => setExportSheetView("options"));
 
-  // Fresh-gesture recovery modal buttons (when triggered from direct quick buttons)
-  el.btnShareNow.addEventListener("click", handleFreshGestureShare);
-
-  el.btnShareFallbackDownload.addEventListener("click", () => {
-    const payload = state.pendingSharePayload;
-    if (payload?.file) {
-      downloadBlob(payload.file, payload.file.name);
-      showToast(`تم تحميل ${payload.file.name}`, "success", 2800);
-    }
-    closeShareRecoveryModal();
-  });
-
-  el.btnCloseShareModal.addEventListener("click", closeShareRecoveryModal);
-
-  // Keep preview scaled cleanly on resize/orientation change
   if (typeof ResizeObserver === "function") {
     const ro = new ResizeObserver(() => {
       cancelAnimationFrame(state.previewRaf);
@@ -1259,17 +997,11 @@ function bindEvents() {
     state.previewRaf = requestAnimationFrame(fitPreviewScale);
   });
 
-  // Save draft right before page closes/backgrounded on Android Chrome
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") {
-      saveDraftImmediately();
-    }
+    if (document.visibilityState === "hidden") saveDraftImmediately();
   });
 }
 
-// ---------------------------------------------------------------------------
-// Init & Lightweight PWA Registration
-// ---------------------------------------------------------------------------
 function registerServiceWorker() {
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
@@ -1277,6 +1009,7 @@ function registerServiceWorker() {
 }
 
 mountFixedTopbarLogo();
+updateInstallButtonVisibility();
 refreshAll({ rebuildItems: true });
 renderHistoryList();
 bindEvents();

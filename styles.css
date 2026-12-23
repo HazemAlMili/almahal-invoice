@@ -183,8 +183,81 @@ summary:focus-visible {
   border-color: var(--brass);
 }
 
+.icon-btn-square {
+  padding: 0;
+}
+
+.icon-btn-install {
+  background: var(--caramel-tint);
+  border-color: var(--brass);
+  color: var(--caramel);
+}
+
+.icon-btn-install:hover {
+  background: #eddccb;
+}
+
 .icon-btn-label {
-  font-size: 13px;
+  font-size: 12.5px;
+}
+
+.preview-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.export-actions-simple {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+.btn-print-icon {
+  min-width: 82px;
+  min-height: 52px;
+}
+
+.export-simple-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.export-big-btn {
+  width: 100%;
+  min-height: 58px;
+  border-radius: var(--radius-md);
+  font-size: 16px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  transition: transform 0.08s ease, background 0.15s ease;
+}
+
+.export-big-btn:active {
+  transform: scale(0.985);
+}
+
+.export-big-pdf {
+  background: var(--caramel);
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(140, 78, 35, 0.25);
+}
+
+.export-big-pdf:hover {
+  background: var(--caramel-hover);
+}
+
+.export-big-img {
+  background: var(--espresso);
+  color: var(--ivory);
+}
+
+.export-big-img:hover {
+  background: var(--espresso-soft);
 }
 
 /* --------------------------------------------------------------------------
@@ -1729,6 +1802,13 @@ summary:focus-visible {
   word-break: break-word;
 }
 
+.inv-sum-val {
+  font-weight: 800;
+  text-align: center;
+  color: #1a1715;
+  white-space: nowrap;
+}
+
 .inv-col-price,
 .inv-col-qty,
 .inv-col-total {
@@ -1810,30 +1890,30 @@ summary:focus-visible {
   padding: 16px 8px !important;
 }
 
-/* Totals Summary */
+/* Totals Summary — aligned RIGHT directly underneath the الإجمالي column */
 .inv-totals-wrap {
   position: relative;
   z-index: 1;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 8px;
   margin-bottom: 12px;
 }
 
 .inv-summary-table {
-  width: 270px;
+  width: 228px;
   max-width: 100%;
   border-collapse: separate;
   border-spacing: 0;
   border: 1px solid #c9b9a3;
   border-radius: 8px;
   overflow: hidden;
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 .inv-size-a5 .inv-summary-table {
-  width: 220px;
+  width: 196px;
   font-size: 11px;
 }
 
