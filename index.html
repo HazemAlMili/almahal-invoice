@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1A1715" />
+  <meta name="description" content="تطبيق فواتير المحل — إنشاء ومشاركة فواتير المبيعات بصيغة PDF بالعربية" />
+  <title>المحل — فواتير المبيعات</title>
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" href="./assets/icon-192.png" />
+  <link rel="apple-touch-icon" href="./assets/icon-192.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Amiri:wght@700&family=Cairo:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+
+  <link rel="stylesheet" href="./styles.css" />
+  <style id="dynamic-print-page"></style>
+
+  <!-- Bundled offline libraries for crisp RTL rasterized PDF export -->
+  <script src="./vendor/html2canvas.min.js" defer></script>
+  <script src="./vendor/jspdf.umd.min.js" defer></script>
+  <script type="module" src="./js/app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Fixed Compact App Top Bar -->
+    <header class="app-topbar">
+      <div class="topbar-brand">
+        <div class="topbar-logo-wrap" id="topbar-logo-container"></div>
+        <div class="topbar-title-group">
+          <span class="topbar-shop-name" id="topbar-shop-name">المحل</span>
+          <span class="topbar-subtitle">فواتير المبيعات</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="icon-btn" id="btn-new-invoice" title="فاتورة جديدة" aria-label="فاتورة جديدة">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14"/>
+          </svg>
+          <span class="icon-btn-label">جديدة</span>
+        </button>
+
+        <button type="button" class="icon-btn" id="btn-open-settings" title="الإعدادات" aria-label="الإعدادات">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 .99 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51.99z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Mobile Tab Bar (hidden on desktop side-by-side layout except history switch) -->
+    <nav class="mobile-tabs" role="tablist" aria-label="أقسام التطبيق">
+      <button type="button" role="tab" class="tab-btn is-active" data-tab="form" aria-selected="true">
+        إدخال البيانات
+      </button>
+      <button type="button" role="tab" class="tab-btn" data-tab="preview" aria-selected="false">
+        معاينة الفاتورة
+      </button>
+      <button type="button" role="tab" class="tab-btn" data-tab="history" aria-selected="false">
+        السجل
+        <span class="tab-badge" id="history-count-badge" hidden>0</span>
+      </button>
+    </nav>
+
+    <!-- Main Workspace -->
+    <main class="workspace" id="workspace" data-active-tab="form">
+      <!-- FORM PANE -->
+      <section class="pane pane-form" id="pane-form" aria-label="نموذج إدخال الفاتورة">
+        <div class="editing-banner" id="editing-banner" hidden>
+          <span>أنت تعدّل فاتورة محفوظة رقم <strong id="editing-banner-num"></strong></span>
+          <button type="button" class="link-btn" id="btn-cancel-edit">فاتورة جديدة</button>
+        </div>
+
+        <!-- Invoice Meta Card -->
+        <div class="card">
+          <div class="card-header-row">
+            <h2 class="card-title">بيانات الفاتورة</h2>
+            <span class="save-indicator" id="draft-save-indicator">محفوظة تلقائياً</span>
+          </div>
+
+          <div class="field-grid-2">
+            <div class="field">
+              <label for="input-invoice-number">رقم الفاتورة</label>
+              <input
+                type="text"
+                id="input-invoice-number"
+                class="input input-num"
+                inputmode="numeric"
+                placeholder="1"
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="field">
+              <label for="input-date">التاريخ</label>
+              <input
+                type="date"
+                id="input-date"
+                class="input input-num"
+              />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="input-customer-name">المطلوب من السيد / اسم العميل</label>
+            <input
+              type="text"
+              id="input-customer-name"
+              class="input"
+              placeholder="مثال: أ. محمد أحمد أو عميل نقدي"
+              autocomplete="name"
+            />
+          </div>
+        </div>
+
+        <!-- Items Card -->
+        <div class="card">
+          <div class="card-header-row">
+            <h2 class="card-title">الأصناف</h2>
+            <span class="muted-meta" id="items-count-label">1 صنف</span>
+          </div>
+
+          <div class="items-list" id="items-list"></div>
+
+          <button type="button" class="btn btn-add-item" id="btn-add-item">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14"/>
+            </svg>
+            إضافة صنف
+          </button>
+        </div>
+
+        <!-- Optional Discount & Notes Card (visible when toggled on) -->
+        <div class="card" id="extras-card" hidden>
+          <div class="field" id="discount-field-wrap" hidden>
+            <label for="input-discount">الخصم (جنيه مصري)</label>
+            <input
+              type="text"
+              id="input-discount"
+              class="input input-num"
+              dir="ltr"
+              inputmode="decimal"
+              placeholder="0.00"
+              autocomplete="off"
+            />
+            <p class="field-hint field-hint-warn" id="discount-clamped-hint" hidden>
+              الخصم أكبر من المجموع الفرعي؛ تم ضبطه على قيمة المجموع ليصبح الإجمالي 0.00
+            </p>
+          </div>
+
+          <div class="field" id="notes-field-wrap" hidden>
+            <label for="input-notes">ملاحظات</label>
+            <textarea
+              id="input-notes"
+              class="input textarea"
+              rows="2"
+              placeholder="مثال: شامل التوصيل أو درجة التحميص..."
+            ></textarea>
+          </div>
+        </div>
+
+        <!-- Live Inline Totals Summary Card -->
+        <div class="card totals-card">
+          <div class="totals-row" id="inline-subtotal-row" hidden>
+            <span>المجموع الفرعي</span>
+            <strong class="num-tabular" id="inline-subtotal-val">0.00 ج.م</strong>
+          </div>
+          <div class="totals-row totals-row-discount" id="inline-discount-row" hidden>
+            <span>الخصم</span>
+            <strong class="num-tabular" id="inline-discount-val">−0.00 ج.م</strong>
+          </div>
+          <div class="totals-row totals-row-grand">
+            <span>الإجمالي النهائي</span>
+            <strong class="num-tabular" id="inline-grand-val">0.00 ج.م</strong>
+          </div>
+          <div class="totals-split-pill" id="inline-split-preview" hidden>
+            <span><strong id="inline-split-egp">0</strong> جنيه</span>
+            <span class="split-sep">•</span>
+            <span><strong id="inline-split-piastre">00</strong> قرش</span>
+          </div>
+          <p class="totals-tafqeet" id="inline-tafqeet"></p>
+        </div>
+
+        <!-- Collapsible Display Options & Paper Size Drawer -->
+        <details class="card options-drawer" id="options-drawer">
+          <summary class="options-summary">
+            <span>خيارات العرض والورق</span>
+            <svg class="chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 9l6 6 6-6"/>
+            </svg>
+          </summary>
+
+          <div class="options-body">
+            <!-- Toggle switches -->
+            <div class="toggle-grid">
+              <label class="toggle-row">
+                <span>تقسيم الإجمالي (جنيه / قرش)</span>
+                <input type="checkbox" id="toggle-split-egp" />
+              </label>
+              <label class="toggle-row">
+                <span>عمود المسلسل (م)</span>
+                <input type="checkbox" id="toggle-serial" />
+              </label>
+              <label class="toggle-row">
+                <span>حقل الخصم</span>
+                <input type="checkbox" id="toggle-discount" />
+              </label>
+              <label class="toggle-row">
+                <span>حقل الملاحظات</span>
+                <input type="checkbox" id="toggle-notes" />
+              </label>
+              <label class="toggle-row">
+                <span>سطر التوقيع</span>
+                <input type="checkbox" id="toggle-signature" />
+              </label>
+              <label class="toggle-row">
+                <span>التفقيط (بالحروف)</span>
+                <input type="checkbox" id="toggle-tafqeet" />
+              </label>
+            </div>
+
+            <div class="options-divider"></div>
+
+            <!-- Paper Surface Selector -->
+            <div class="field">
+              <label>خامة الورقة</label>
+              <div class="segmented-grid-3" id="theme-selector">
+                <button type="button" class="seg-btn" data-theme="ivory">عاجي نظيف</button>
+                <button type="button" class="seg-btn" data-theme="linen">كريمي فاخر</button>
+                <button type="button" class="seg-btn" data-theme="classic">كلاسيك فاتح</button>
+              </div>
+            </div>
+
+            <!-- Paper Size Selector -->
+            <div class="field">
+              <label for="select-paper-size">مقاس الورق</label>
+              <select id="select-paper-size" class="input select">
+                <option value="A4">A4 (210 × 297 مم)</option>
+                <option value="A5">A5 (148 × 210 مم)</option>
+                <option value="80mm">إيصال حراري 80 مم (ارتفاع تلقائي)</option>
+                <option value="custom">مقاس مخصص (مم)</option>
+              </select>
+            </div>
+
+            <div class="field-grid-2" id="custom-size-fields" hidden>
+              <div class="field">
+                <label for="input-custom-width">العرض (مم)</label>
+                <input type="number" id="input-custom-width" class="input input-num" min="58" max="420" inputmode="numeric" />
+              </div>
+              <div class="field">
+                <label for="input-custom-height">الارتفاع (مم)</label>
+                <input type="number" id="input-custom-height" class="input input-num" min="80" max="594" inputmode="numeric" />
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <!-- Form Secondary Action Row -->
+        <div class="form-actions-row">
+          <button type="button" class="btn btn-secondary" id="btn-save-history">حفظ في السجل</button>
+          <button type="button" class="btn btn-ghost desktop-only-btn" id="btn-open-history-desktop">عرض السجل</button>
+        </div>
+      </section>
+
+      <!-- PREVIEW PANE -->
+      <section class="pane pane-preview" id="pane-preview" aria-label="معاينة الفاتورة">
+        <div class="preview-toolbar">
+          <div class="preview-meta">
+            <span class="preview-size-pill" id="preview-size-pill">A4</span>
+            <button type="button" class="chip-btn" id="btn-quick-split-egp">جنيه / قرش</button>
+          </div>
+          <div class="preview-theme-dots" aria-label="تغيير خامة الورقة">
+            <button type="button" class="theme-dot theme-dot-ivory" data-theme="ivory" title="عاجي نظيف" aria-label="عاجي نظيف"></button>
+            <button type="button" class="theme-dot theme-dot-linen" data-theme="linen" title="كريمي فاخر" aria-label="كريمي فاخر"></button>
+            <button type="button" class="theme-dot theme-dot-classic" data-theme="classic" title="كلاسيك فاتح" aria-label="كلاسيك فاتح"></button>
+          </div>
+        </div>
+
+        <!-- Scaled-to-fit live invoice viewport (zero horizontal overflow on mobile) -->
+        <div class="preview-viewport" id="preview-viewport">
+          <div class="preview-scale-box" id="preview-scale-box">
+            <div class="preview-sheet-host" id="preview-sheet-host"></div>
+          </div>
+        </div>
+
+        <!-- Export Actions Bar -->
+        <div class="export-actions">
+          <button type="button" class="btn btn-primary btn-export-main" id="btn-export-pdf-inline">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>
+              <polyline points="16 6 12 2 8 6"/>
+              <line x1="12" y1="2" x2="12" y2="15"/>
+            </svg>
+            تصدير PDF
+          </button>
+
+          <div class="export-secondary-grid">
+            <button type="button" class="btn btn-secondary" id="btn-export-png">حفظ كصورة PNG</button>
+            <button type="button" class="btn btn-secondary" id="btn-download-pdf">تحميل PDF</button>
+            <button type="button" class="btn btn-secondary" id="btn-print-invoice">طباعة</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- HISTORY PANE -->
+      <section class="pane pane-history" id="pane-history" aria-label="سجل الفواتير المحفوظة">
+        <div class="card history-header-card">
+          <div class="card-header-row">
+            <h2 class="card-title">سجل الفواتير</h2>
+            <button type="button" class="btn btn-ghost btn-sm desktop-only-btn" id="btn-close-history-desktop">رجوع للمعاينة</button>
+          </div>
+          <div class="field">
+            <input
+              type="search"
+              id="input-history-search"
+              class="input"
+              placeholder="ابحث باسم العميل أو رقم الفاتورة..."
+            />
+          </div>
+        </div>
+
+        <div class="history-list" id="history-list"></div>
+      </section>
+    </main>
+
+    <!-- Mobile Sticky Bottom Bar -->
+    <footer class="sticky-bottom-bar" id="sticky-bottom-bar">
+      <div class="sticky-total">
+        <span class="sticky-total-label">الإجمالي</span>
+        <strong class="sticky-total-val num-tabular" id="sticky-grand-val">0.00 ج.م</strong>
+      </div>
+      <div class="sticky-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-sticky-preview">معاينة</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-export-pdf-sticky">
+          تصدير PDF
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Dedicated Print Root (hidden on screen, sole content in @media print) -->
+  <div class="print-root" id="print-root" aria-hidden="true"></div>
+
+  <!-- Fresh-Gesture Share Recovery Bottom Sheet (for NotAllowedError after async PDF render) -->
+  <div class="modal-backdrop" id="share-modal" hidden>
+    <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
+      <div class="sheet-handle"></div>
+      <h3 class="sheet-title" id="share-modal-title">الفاتورة جاهزة للمشاركة</h3>
+      <p class="sheet-desc" id="share-modal-desc">
+        تم تجهيز ملف الفاتورة بنجاح. اضغط بالأسفل لفتح قائمة المشاركة في أندرويد مباشرة.
+      </p>
+      <div class="sheet-file-pill" id="share-modal-file-name"></div>
+      <button type="button" class="btn btn-primary btn-full" id="btn-share-now">
+        مشاركة الفاتورة الآن
+      </button>
+      <button type="button" class="btn btn-secondary btn-full" id="btn-share-fallback-download">
+        تحميل PDF
+      </button>
+      <button type="button" class="btn btn-ghost btn-full" id="btn-close-share-modal">إغلاق</button>
+    </div>
+  </div>
+
+  <!-- Compact Settings Modal (NO logo upload UI anywhere) -->
+  <div class="modal-backdrop" id="settings-modal" hidden>
+    <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header-row">
+        <h3 class="sheet-title" id="settings-modal-title">إعدادات الفاتورة</h3>
+        <button type="button" class="icon-btn" id="btn-close-settings" aria-label="إغلاق">✕</button>
+      </div>
+
+      <div class="field">
+        <label for="setting-shop-name">اسم المحل</label>
+        <input type="text" id="setting-shop-name" class="input" placeholder="المحل" />
+      </div>
+
+      <div class="field">
+        <label for="setting-invoice-title">عنوان الفاتورة</label>
+        <input type="text" id="setting-invoice-title" class="input" placeholder="فاتورة مبيعات" />
+      </div>
+
+      <div class="field">
+        <label for="setting-next-number">رقم الفاتورة التالي</label>
+        <input type="number" id="setting-next-number" class="input input-num" min="1" inputmode="numeric" />
+      </div>
+
+      <div class="field">
+        <label for="setting-paper-size">مقاس الورق الافتراضي</label>
+        <select id="setting-paper-size" class="input select">
+          <option value="A4">A4 (210 × 297 مم)</option>
+          <option value="A5">A5 (148 × 210 مم)</option>
+          <option value="80mm">إيصال حراري 80 مم</option>
+          <option value="custom">مقاس مخصص (مم)</option>
+        </select>
+      </div>
+
+      <div class="field-grid-2" id="setting-custom-size-fields" hidden>
+        <div class="field">
+          <label for="setting-custom-width">العرض (مم)</label>
+          <input type="number" id="setting-custom-width" class="input input-num" min="58" max="420" inputmode="numeric" />
+        </div>
+        <div class="field">
+          <label for="setting-custom-height">الارتفاع (مم)</label>
+          <input type="number" id="setting-custom-height" class="input input-num" min="80" max="594" inputmode="numeric" />
+        </div>
+      </div>
+
+      <button type="button" class="btn btn-primary btn-full" id="btn-save-settings">حفظ الإعدادات</button>
+    </div>
+  </div>
+
+  <!-- Confirmation Modal (New Invoice / Delete History) -->
+  <div class="modal-backdrop" id="confirm-modal" hidden>
+    <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+      <div class="sheet-handle"></div>
+      <h3 class="sheet-title" id="confirm-modal-title">تأكيد</h3>
+      <p class="sheet-desc" id="confirm-modal-desc"></p>
+      <div class="sheet-btn-row">
+        <button type="button" class="btn btn-danger" id="btn-confirm-ok">تأكيد</button>
+        <button type="button" class="btn btn-secondary" id="btn-confirm-cancel">إلغاء</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Busy Overlay during PDF/PNG generation -->
+  <div class="busy-overlay" id="busy-overlay" hidden aria-live="polite">
+    <div class="busy-card">
+      <div class="spinner" aria-hidden="true"></div>
+      <span id="busy-message">جارٍ تجهيز الفاتورة...</span>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toast-container" aria-live="polite"></div>
+</body>
+</html>
